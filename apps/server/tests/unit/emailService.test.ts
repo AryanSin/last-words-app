@@ -1,4 +1,5 @@
 import dns from "dns";
+import { OAuth2Client } from "google-auth-library";
 import nodemailer from "nodemailer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -6,6 +7,7 @@ import {
   resetTransporter,
   resolveIPv4Host,
   sendEmail,
+  verifyEmailConnection,
 } from "../../src/integrations/emailService";
 
 describe("emailService", () => {
@@ -13,6 +15,11 @@ describe("emailService", () => {
 
   beforeEach(() => {
     resetTransporter();
+    delete process.env.GMAIL_CLIENT_ID;
+    delete process.env.GMAIL_CLIENT_SECRET;
+    delete process.env.GMAIL_REFRESH_TOKEN;
+    delete process.env.GOOGLE_WEB_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_ID;
     delete process.env.SMTP_HOST;
     delete process.env.SMTP_PORT;
     delete process.env.SMTP_SECURE;
@@ -74,6 +81,66 @@ describe("emailService", () => {
         }),
       );
       expect(sendMailMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("Gmail REST API HTTPS transport", () => {
+    it("sends raw MIME message over HTTPS via Gmail REST API when OAuth credentials are set", async () => {
+      process.env.GMAIL_CLIENT_ID = "client-id.apps.googleusercontent.com";
+      process.env.GMAIL_CLIENT_SECRET = "client-secret";
+      process.env.GMAIL_REFRESH_TOKEN = "refresh-token";
+      process.env.SMTP_FROM = '"Last Words" <owner@gmail.com>';
+
+      const tokenSpy = vi
+        .spyOn(OAuth2Client.prototype, "getAccessToken")
+        .mockResolvedValue({ token: "ya29.test-access-token" } as any);
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(JSON.stringify({ id: "gmail-msg-123" }), { status: 200 }),
+      );
+
+      await initializeEmailService(true);
+      const res = await sendEmail("rcpt@example.com", "Test Title", "Hello world", "Aryan", "Alex");
+
+      expect(tokenSpy).toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({
+            Authorization: "Bearer ya29.test-access-token",
+            "Content-Type": "application/json",
+          }),
+        }),
+      );
+
+      const body = JSON.parse((fetchSpy.mock.calls[0]?.[1] as RequestInit).body as string);
+      const decodedMime = Buffer.from(body.raw, "base64url").toString("utf8");
+      expect(decodedMime).toContain("To: rcpt@example.com");
+      expect(decodedMime).toContain("Subject: Test Title");
+      expect(res.messageId).toBe("gmail-msg-123");
+
+      expect(await verifyEmailConnection()).toEqual({ success: true });
+    });
+
+    it("surfaces Gmail API error messages cleanly", async () => {
+      process.env.GMAIL_CLIENT_ID = "client-id";
+      process.env.GMAIL_CLIENT_SECRET = "client-secret";
+      process.env.GMAIL_REFRESH_TOKEN = "refresh-token";
+
+      vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockResolvedValue({
+        token: "ya29.test-access-token",
+      } as any);
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(JSON.stringify({ error: { message: "Insufficient Permission" } }), {
+          status: 403,
+        }),
+      );
+
+      await expect(sendEmail("rcpt@example.com", "Title", "Body")).rejects.toThrow(
+        "Gmail API error (403): Insufficient Permission",
+      );
     });
   });
 });

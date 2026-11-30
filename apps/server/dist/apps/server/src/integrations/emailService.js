@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = void 0;
 const dns_1 = __importDefault(require("dns"));
+const google_auth_library_1 = require("google-auth-library");
 const net_1 = __importDefault(require("net"));
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const emailTemplates_1 = require("../templates/emailTemplates");
@@ -17,6 +18,72 @@ catch {
     // Ignore in environments where setDefaultResultOrder is unavailable
 }
 let transporter = null;
+let gmailOAuthClient = null;
+const getGmailApiCredentials = () => {
+    const clientId = process.env.GMAIL_CLIENT_ID ||
+        process.env.GOOGLE_WEB_CLIENT_ID ||
+        process.env.GOOGLE_CLIENT_ID?.split(",")[0]?.trim();
+    const clientSecret = process.env.GMAIL_CLIENT_SECRET;
+    const refreshToken = process.env.GMAIL_REFRESH_TOKEN;
+    if (clientId && clientSecret && refreshToken) {
+        return { clientId, clientSecret, refreshToken };
+    }
+    return null;
+};
+const getOrCreateGmailClient = () => {
+    const creds = getGmailApiCredentials();
+    if (!creds) {
+        return null;
+    }
+    if (!gmailOAuthClient) {
+        gmailOAuthClient = new google_auth_library_1.OAuth2Client(creds.clientId, creds.clientSecret);
+        gmailOAuthClient.setCredentials({ refresh_token: creds.refreshToken });
+    }
+    return gmailOAuthClient;
+};
+/**
+ * Sends an email over HTTPS (port 443) via the Gmail REST API.
+ */
+const sendViaGmailApi = async (fromAddress, to, subject, html) => {
+    const client = getOrCreateGmailClient();
+    if (!client) {
+        throw new Error("Gmail API OAuth credentials are not configured");
+    }
+    const { token } = await client.getAccessToken();
+    if (!token) {
+        throw new Error("Failed to acquire Gmail API OAuth access token");
+    }
+    const mimeComposer = nodemailer_1.default.createTransport({
+        streamTransport: true,
+        buffer: true,
+        newline: "unix",
+    });
+    const compiled = await mimeComposer.sendMail({
+        from: fromAddress,
+        to,
+        subject,
+        html,
+    });
+    const rawBuffer = Buffer.isBuffer(compiled.message)
+        ? compiled.message
+        : Buffer.from(String(compiled.message));
+    const raw = rawBuffer.toString("base64url");
+    const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ raw }),
+        signal: AbortSignal.timeout(10000),
+    });
+    const payload = (await response.json().catch(() => ({})));
+    if (!response.ok) {
+        const errMsg = payload.error?.message || response.statusText;
+        throw new Error(`Gmail API error (${response.status}): ${errMsg}`);
+    }
+    return { messageId: payload.id || "gmail-api-sent", previewUrl: false };
+};
 /**
  * Resolves a hostname strictly to an IPv4 address so Nodemailer's internal
  * resolver cannot randomly select or fall back to an unreachable IPv6 address.
@@ -60,9 +127,18 @@ const createSmtpTransport = async (config) => {
 };
 const resetTransporter = () => {
     transporter = null;
+    gmailOAuthClient = null;
 };
 exports.resetTransporter = resetTransporter;
 const initializeEmailService = async (forceReload = false) => {
+    if (forceReload) {
+        gmailOAuthClient = null;
+    }
+    if (getGmailApiCredentials()) {
+        getOrCreateGmailClient();
+        loggers_1.logger.info("Initialized HTTPS email transport (Gmail REST API)");
+        return;
+    }
     if (transporter && !forceReload) {
         return;
     }
@@ -101,14 +177,20 @@ const initializeEmailService = async (forceReload = false) => {
 };
 exports.initializeEmailService = initializeEmailService;
 const sendEmail = async (to, subject, content, senderName, recipientName) => {
+    const mail = (0, emailTemplates_1.buildMessageEmail)(subject, content, senderName, recipientName);
+    const fromAddress = process.env.SMTP_FROM ||
+        (process.env.SMTP_USER ? `"Last Words" <${process.env.SMTP_USER}>` : '"Last Words" <noreply@lastwords.app>');
+    if (getGmailApiCredentials()) {
+        const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.html);
+        loggers_1.logger.info(`[EmailService] Message sent via Gmail API: ${result.messageId}`);
+        return result;
+    }
     if (!transporter) {
         await (0, exports.initializeEmailService)();
         if (!transporter) {
             throw new Error("Email service is not initialized");
         }
     }
-    const mail = (0, emailTemplates_1.buildMessageEmail)(subject, content, senderName, recipientName);
-    const fromAddress = process.env.SMTP_FROM || '"Last Words" <noreply@lastwords.app>';
     const info = await transporter.sendMail({
         from: fromAddress,
         to,
@@ -121,6 +203,19 @@ const sendEmail = async (to, subject, content, senderName, recipientName) => {
 };
 exports.sendEmail = sendEmail;
 const verifyEmailConnection = async () => {
+    const gmailClient = getOrCreateGmailClient();
+    if (gmailClient) {
+        try {
+            const { token } = await gmailClient.getAccessToken();
+            if (!token) {
+                return { success: false, error: "Failed to acquire Gmail API OAuth access token" };
+            }
+            return { success: true };
+        }
+        catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    }
     try {
         if (!transporter) {
             await (0, exports.initializeEmailService)();
