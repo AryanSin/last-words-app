@@ -1,4 +1,5 @@
 import dns from "dns";
+import net from "net";
 import nodemailer from "nodemailer";
 import { buildMessageEmail } from "../templates/emailTemplates";
 import { logger } from "../utils/loggers";
@@ -11,6 +12,59 @@ try {
 }
 
 let transporter: nodemailer.Transporter | null = null;
+
+interface SmtpTransportConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  dnsTimeout?: number;
+}
+
+/**
+ * Resolves a hostname strictly to an IPv4 address so Nodemailer's internal
+ * resolver cannot randomly select or fall back to an unreachable IPv6 address.
+ */
+export const resolveIPv4Host = async (hostname: string): Promise<string> => {
+  if (!hostname || net.isIP(hostname) !== 0) {
+    return hostname;
+  }
+  try {
+    const { address } = await dns.promises.lookup(hostname, { family: 4 });
+    return address;
+  } catch (err) {
+    logger.warn(`[EmailService] IPv4 lookup failed for ${hostname}, using hostname directly:`, err);
+    return hostname;
+  }
+};
+
+/**
+ * Builds a Nodemailer SMTP transporter pinned to an IPv4 address while
+ * preserving the original hostname for TLS SNI certificate verification.
+ */
+const createSmtpTransport = async (
+  config: SmtpTransportConfig,
+): Promise<nodemailer.Transporter> => {
+  const resolvedHost = await resolveIPv4Host(config.host);
+
+  return nodemailer.createTransport({
+    host: resolvedHost,
+    port: config.port,
+    secure: config.secure,
+    auth: {
+      user: config.user,
+      pass: config.pass,
+    },
+    tls: {
+      servername: net.isIP(config.host) === 0 ? config.host : undefined,
+    },
+    connectionTimeout: 6000,
+    greetingTimeout: 5000,
+    socketTimeout: 8000,
+    ...(config.dnsTimeout ? { dnsTimeout: config.dnsTimeout } : {}),
+  } as nodemailer.TransportOptions);
+};
 
 export const resetTransporter = () => {
   transporter = null;
@@ -30,20 +84,15 @@ export const initializeEmailService = async (forceReload: boolean = false) => {
       const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
       const secure = process.env.SMTP_SECURE === "true" || port === 465;
 
-      transporter = nodemailer.createTransport({
+      transporter = await createSmtpTransport({
         host: smtpHost,
         port,
         secure,
-        auth: {
-          user: smtpUser,
-          pass: smtpPass,
-        },
-        connectionTimeout: 6000,
-        greetingTimeout: 5000,
-        socketTimeout: 8000,
-      } as any);
+        user: smtpUser,
+        pass: smtpPass,
+      });
 
-      logger.info(`Initialized live SMTP transport (${smtpHost}:${port})`);
+      logger.info(`Initialized live IPv4 SMTP transport (${smtpHost}:${port})`);
       return;
     }
 
@@ -52,17 +101,12 @@ export const initializeEmailService = async (forceReload: boolean = false) => {
 
     logger.info(`Initialized test email transport (${testAccount.user})`);
 
-    transporter = nodemailer.createTransport({
+    transporter = await createSmtpTransport({
       host: "smtp.ethereal.email",
       port: 587,
       secure: false,
-      auth: {
-        user: testAccount.user,
-        pass: testAccount.pass,
-      },
-      connectionTimeout: 6000,
-      greetingTimeout: 5000,
-      socketTimeout: 8000,
+      user: testAccount.user,
+      pass: testAccount.pass,
       dnsTimeout: 5000,
     });
   } catch (err) {
@@ -131,23 +175,26 @@ export interface CustomEmailOptions {
 
 export const sendCustomEmail = async (options: CustomEmailOptions) => {
   const port = options.port || 587;
-  const secure = options.secure ?? (port === 465);
+  const secure = options.secure ?? port === 465;
 
-  const customTransporter = nodemailer.createTransport({
+  const customTransporter = await createSmtpTransport({
     host: options.host,
     port,
     secure,
-    auth: {
-      user: options.user,
-      pass: options.pass,
-    },
-    connectionTimeout: 6000,
-    greetingTimeout: 5000,
-    socketTimeout: 8000,
-  } as any);
+    user: options.user,
+    pass: options.pass,
+  });
 
-  const mail = buildMessageEmail(options.subject, options.content, options.senderName, options.recipientName);
-  const fromAddress = options.from || process.env.SMTP_FROM || `"${options.senderName || "Last Words"}" <${options.user}>`;
+  const mail = buildMessageEmail(
+    options.subject,
+    options.content,
+    options.senderName,
+    options.recipientName,
+  );
+  const fromAddress =
+    options.from ||
+    process.env.SMTP_FROM ||
+    `"${options.senderName || "Last Words"}" <${options.user}>`;
 
   const info = await customTransporter.sendMail({
     from: fromAddress,
@@ -159,4 +206,3 @@ export const sendCustomEmail = async (options: CustomEmailOptions) => {
   const previewUrl = nodemailer.getTestMessageUrl(info as any);
   return { messageId: info.messageId, previewUrl };
 };
-
