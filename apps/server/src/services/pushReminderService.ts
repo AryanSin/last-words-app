@@ -1,18 +1,113 @@
 import { MessageStatus, Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 import { logger, messageJobLogger } from "../utils/loggers";
-import pushNotificationService from "./pushNotificationService";
+import pushNotificationService, { PushNotificationPayload } from "./pushNotificationService";
 
 export interface PushReminderSummary {
   totalUsersChecked: number;
   notificationsSent: number;
+  notificationsFailed: number;
   inactivityWarningsCount: number;
   heartbeatRemindersCount: number;
 }
 
+const MS_PER_HOUR = 1000 * 60 * 60;
+const MS_PER_DAY = MS_PER_HOUR * 24;
+
+export interface ReminderDecision {
+  kind: "INACTIVITY_WARNING" | "HEARTBEAT_REMINDER";
+  payload: PushNotificationPayload;
+}
+
+export const evaluateUserReminder = (params: {
+  daysPassed: number;
+  minDaysRemaining: number;
+  pendingMessageCount: number;
+  hoursSinceLastReminder: number;
+}): ReminderDecision | null => {
+  const { daysPassed, minDaysRemaining, pendingMessageCount, hoursSinceLastReminder } = params;
+
+  if (pendingMessageCount > 0 && minDaysRemaining <= 14 && minDaysRemaining >= 0) {
+    // Allow at most one daily warning (11h in final 24h window, 23h otherwise) to avoid cron jitter skips
+    const cooldownHours = minDaysRemaining <= 1 ? 11 : 23;
+    if (hoursSinceLastReminder < cooldownHours) {
+      return null;
+    }
+
+    if (minDaysRemaining <= 1) {
+      const daysText = minDaysRemaining === 0 ? "today" : "in 1 day";
+      return {
+        kind: "INACTIVITY_WARNING",
+        payload: {
+          title: "Final Warning: Vault Dispatch Imminent",
+          body: `You have ${pendingMessageCount} message(s) scheduled to send ${daysText} if you do not open the app. Tap now to reset your timer.`,
+          priority: "high",
+          data: {
+            type: "INACTIVITY_WARNING",
+            tier: "FINAL_GRACE",
+            daysRemaining: minDaysRemaining,
+            messageCount: pendingMessageCount,
+          },
+        },
+      };
+    }
+
+    if (minDaysRemaining <= 7) {
+      return {
+        kind: "INACTIVITY_WARNING",
+        payload: {
+          title: "Inactivity Alert: Vault Message Pending",
+          body: `You have ${pendingMessageCount} message(s) scheduled to be sent in ${minDaysRemaining} day(s) if you do not open the app. Tap to confirm you are safe.`,
+          priority: "high",
+          data: {
+            type: "INACTIVITY_WARNING",
+            tier: "URGENT_7D",
+            daysRemaining: minDaysRemaining,
+            messageCount: pendingMessageCount,
+          },
+        },
+      };
+    }
+
+    return {
+      kind: "INACTIVITY_WARNING",
+      payload: {
+        title: "Advance Reminder: Check-In Needed Soon",
+        body: `You have ${pendingMessageCount} message(s) scheduled in ${minDaysRemaining} day(s). Open Last Words to refresh your inactivity timer.`,
+        priority: "high",
+        data: {
+          type: "INACTIVITY_WARNING",
+          tier: "ADVANCE_14D",
+          daysRemaining: minDaysRemaining,
+          messageCount: pendingMessageCount,
+        },
+      },
+    };
+  }
+
+  // Heartbeat check-in reminder every ~2 days once user has been inactive 5+ days
+  if (daysPassed >= 5 && hoursSinceLastReminder >= 47) {
+    return {
+      kind: "HEARTBEAT_REMINDER",
+      payload: {
+        title: "Last Words Check-In",
+        body: "You haven't checked in recently. Open Last Words to keep your inactivity timer reset.",
+        priority: "high",
+        data: {
+          type: "HEARTBEAT_REMINDER",
+          daysInactive: daysPassed,
+        },
+      },
+    };
+  }
+
+  return null;
+};
+
 /**
  * Executes the push notification reminder engine.
- * Sends warnings to users whose messages will be triggered within the week if they do not open the app.
+ * Sends warnings to users whose messages will be triggered within 14 days if they do not open the app,
+ * and periodic check-in reminders to users inactive for 5+ days.
  */
 export const runPushReminderService = async (): Promise<PushReminderSummary> => {
   const startDate = new Date();
@@ -25,6 +120,7 @@ export const runPushReminderService = async (): Promise<PushReminderSummary> => 
   const summary: PushReminderSummary = {
     totalUsersChecked: 0,
     notificationsSent: 0,
+    notificationsFailed: 0,
     inactivityWarningsCount: 0,
     heartbeatRemindersCount: 0,
   };
@@ -67,7 +163,14 @@ export const runPushReminderService = async (): Promise<PushReminderSummary> => 
       if (tokens.length === 0) continue;
 
       const lastLogin = new Date(user.lastLoginAt).getTime();
-      const daysPassed = Math.floor((now - lastLogin) / (1000 * 60 * 60 * 24));
+      const daysPassed = Math.floor((now - lastLogin) / MS_PER_DAY);
+
+      const lastReminderTime = user.lastReminderSentAt
+        ? new Date(user.lastReminderSentAt).getTime()
+        : 0;
+      const hoursSinceLastReminder = lastReminderTime
+        ? (now - lastReminderTime) / MS_PER_HOUR
+        : Infinity;
 
       const pendingMessages = user.messages;
       let minDaysRemaining = Infinity;
@@ -80,45 +183,31 @@ export const runPushReminderService = async (): Promise<PushReminderSummary> => 
         }
       }
 
-      let shouldSendNotification = false;
-      let notificationPayload: { title: string; body: string; data: Record<string, any> } | null = null;
+      const decision = evaluateUserReminder({
+        daysPassed,
+        minDaysRemaining,
+        pendingMessageCount: pendingMessages.length,
+        hoursSinceLastReminder,
+      });
 
-      if (pendingMessages.length > 0 && minDaysRemaining <= 7 && minDaysRemaining >= 0) {
-        shouldSendNotification = true;
-        summary.inactivityWarningsCount++;
+      if (!decision) continue;
 
-        const daysText = minDaysRemaining === 0 ? "today" : `in ${minDaysRemaining} day(s)`;
-        notificationPayload = {
-          title: "Inactivity Alert: Vault Message Pending",
-          body: `You have ${pendingMessages.length} message(s) scheduled to be sent ${daysText} if you do not open the app. Tap to confirm you are safe.`,
-          data: {
-            type: "INACTIVITY_WARNING",
-            daysRemaining: minDaysRemaining,
-            messageCount: pendingMessages.length,
-          },
-        };
-      } else if (daysPassed >= 5) {
-        const lastReminderTime = user.lastReminderSentAt ? new Date(user.lastReminderSentAt).getTime() : 0;
-        const daysSinceLastReminder = Math.floor((now - lastReminderTime) / (1000 * 60 * 60 * 24));
+      const sendResults = await pushNotificationService.sendPushNotification(
+        tokens,
+        decision.payload,
+      );
+      const deliveredCount = sendResults.filter((r) => r.status === "ok").length;
+      const failedCount = sendResults.filter((r) => r.status === "error").length;
 
-        if (daysSinceLastReminder >= 2) {
-          shouldSendNotification = true;
+      summary.notificationsSent += deliveredCount;
+      summary.notificationsFailed += failedCount;
+
+      if (deliveredCount > 0) {
+        if (decision.kind === "INACTIVITY_WARNING") {
+          summary.inactivityWarningsCount++;
+        } else {
           summary.heartbeatRemindersCount++;
-
-          notificationPayload = {
-            title: "Last Words Check-In",
-            body: "You haven't checked in recently. Open Last Words to keep your inactivity timer reset.",
-            data: {
-              type: "HEARTBEAT_REMINDER",
-              daysInactive: daysPassed,
-            },
-          };
         }
-      }
-
-      if (shouldSendNotification && notificationPayload) {
-        await pushNotificationService.sendPushNotification(tokens, notificationPayload);
-        summary.notificationsSent += tokens.length;
 
         await prisma.user.update({
           where: { id: user.id },
@@ -128,13 +217,13 @@ export const runPushReminderService = async (): Promise<PushReminderSummary> => 
     }
 
     messageJobLogger(
-      `[PushReminderService] Checked ${summary.totalUsersChecked} mobile users. Dispatched ${summary.notificationsSent} push notifications (${summary.inactivityWarningsCount} imminent dispatch warnings, ${summary.heartbeatRemindersCount} heartbeat reminders).`,
+      `[PushReminderService] Checked ${summary.totalUsersChecked} mobile users. Dispatched ${summary.notificationsSent} push notifications, ${summary.notificationsFailed} failed (${summary.inactivityWarningsCount} imminent dispatch warnings, ${summary.heartbeatRemindersCount} heartbeat reminders).`,
     );
 
     cronJobExecution = {
       ...cronJobExecution,
       successCount: summary.notificationsSent,
-      failureCount: 0,
+      failureCount: summary.notificationsFailed,
       completedAt: new Date(),
       status: "COMPLETED",
     };

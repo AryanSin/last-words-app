@@ -5,7 +5,7 @@ import { logger } from "../utils/loggers";
 let isRunning = false;
 
 // Default: Runs daily at 09:00 AM server time (configurable via env)
-export const PUSH_REMINDER_CRON = process.env.PUSH_REMINDER_CRON || "0 */3 * * *";
+export const PUSH_REMINDER_CRON = process.env.PUSH_REMINDER_CRON || "0 17 * * *";
 
 const pushReminderJob = cron.schedule(
   PUSH_REMINDER_CRON,
