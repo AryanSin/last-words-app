@@ -19,12 +19,25 @@ catch {
 }
 let transporter = null;
 let gmailOAuthClient = null;
+let gmailOAuthCredsKey = null;
+const normalizeEnvValue = (value) => {
+    if (!value) {
+        return undefined;
+    }
+    let normalized = value.trim();
+    if (normalized.length >= 2 &&
+        ((normalized.startsWith('"') && normalized.endsWith('"')) ||
+            (normalized.startsWith("'") && normalized.endsWith("'")))) {
+        normalized = normalized.slice(1, -1).trim();
+    }
+    return normalized || undefined;
+};
 const getGmailApiCredentials = () => {
-    const clientId = process.env.GMAIL_CLIENT_ID ||
-        process.env.GOOGLE_WEB_CLIENT_ID ||
-        process.env.GOOGLE_CLIENT_ID?.split(",")[0]?.trim();
-    const clientSecret = process.env.GMAIL_CLIENT_SECRET;
-    const refreshToken = process.env.GMAIL_REFRESH_TOKEN;
+    const clientId = normalizeEnvValue(process.env.GMAIL_CLIENT_ID) ||
+        normalizeEnvValue(process.env.GOOGLE_WEB_CLIENT_ID) ||
+        normalizeEnvValue(process.env.GOOGLE_CLIENT_ID?.split(",")[0]);
+    const clientSecret = normalizeEnvValue(process.env.GMAIL_CLIENT_SECRET);
+    const refreshToken = normalizeEnvValue(process.env.GMAIL_REFRESH_TOKEN);
     if (clientId && clientSecret && refreshToken) {
         return { clientId, clientSecret, refreshToken };
     }
@@ -33,13 +46,53 @@ const getGmailApiCredentials = () => {
 const getOrCreateGmailClient = () => {
     const creds = getGmailApiCredentials();
     if (!creds) {
+        gmailOAuthClient = null;
+        gmailOAuthCredsKey = null;
         return null;
     }
-    if (!gmailOAuthClient) {
+    const nextCredsKey = `${creds.clientId}:${creds.clientSecret}:${creds.refreshToken}`;
+    if (!gmailOAuthClient || gmailOAuthCredsKey !== nextCredsKey) {
         gmailOAuthClient = new google_auth_library_1.OAuth2Client(creds.clientId, creds.clientSecret);
         gmailOAuthClient.setCredentials({ refresh_token: creds.refreshToken });
+        gmailOAuthCredsKey = nextCredsKey;
     }
     return gmailOAuthClient;
+};
+const formatGmailOAuthError = (err) => {
+    const errObj = err;
+    const oauthError = errObj?.response?.data?.error;
+    const oauthDescription = errObj?.response?.data?.error_description;
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const errorCode = oauthError || (rawMessage === "invalid_grant" ? "invalid_grant" : undefined);
+    if (errorCode === "invalid_grant" ||
+        errorCode === "invalid_client" ||
+        errorCode === "unauthorized_client") {
+        // Drop cached client so updated credentials or recovery attempts do not reuse stale token state
+        gmailOAuthClient = null;
+        gmailOAuthCredsKey = null;
+    }
+    if (errorCode === "invalid_grant") {
+        const detail = oauthDescription || "Refresh token expired or revoked.";
+        return new Error(`Gmail OAuth error (invalid_grant): ${detail} Re-generate GMAIL_REFRESH_TOKEN with the matching GMAIL_CLIENT_ID/GMAIL_CLIENT_SECRET and ensure the Google Cloud OAuth consent screen is published to 'In production'.`);
+    }
+    if (errorCode) {
+        const detail = oauthDescription || rawMessage;
+        return new Error(`Gmail OAuth error (${errorCode}): ${detail}`);
+    }
+    return new Error(`Gmail OAuth error: ${rawMessage}`);
+};
+const acquireGmailAccessToken = async (client) => {
+    let token;
+    try {
+        ({ token } = await client.getAccessToken());
+    }
+    catch (err) {
+        throw formatGmailOAuthError(err);
+    }
+    if (!token) {
+        throw new Error("Failed to acquire Gmail API OAuth access token");
+    }
+    return token;
 };
 /**
  * Resolves the sender address for outgoing emails, ensuring Gmail/SMTP deliveries
@@ -47,8 +100,8 @@ const getOrCreateGmailClient = () => {
  * when a real authenticated sender email (GMAIL_USER / SMTP_USER) is available.
  */
 const resolveFromAddress = () => {
-    const configuredFrom = process.env.SMTP_FROM?.trim();
-    const realSenderEmail = process.env.GMAIL_USER?.trim() || process.env.SMTP_USER?.trim();
+    const configuredFrom = normalizeEnvValue(process.env.SMTP_FROM);
+    const realSenderEmail = normalizeEnvValue(process.env.GMAIL_USER) || normalizeEnvValue(process.env.SMTP_USER);
     if (configuredFrom) {
         const isPlaceholderDomain = /<\s*noreply@lastwords\.app\s*>|^noreply@lastwords\.app$/i.test(configuredFrom);
         if (!isPlaceholderDomain || !realSenderEmail) {
@@ -70,10 +123,7 @@ const sendViaGmailApi = async (fromAddress, to, subject, text, html) => {
     if (!client) {
         throw new Error("Gmail API OAuth credentials are not configured");
     }
-    const { token } = await client.getAccessToken();
-    if (!token) {
-        throw new Error("Failed to acquire Gmail API OAuth access token");
-    }
+    const token = await acquireGmailAccessToken(client);
     const mimeComposer = nodemailer_1.default.createTransport({
         streamTransport: true,
         buffer: true,
@@ -150,11 +200,13 @@ const createSmtpTransport = async (config) => {
 const resetTransporter = () => {
     transporter = null;
     gmailOAuthClient = null;
+    gmailOAuthCredsKey = null;
 };
 exports.resetTransporter = resetTransporter;
 const initializeEmailService = async (forceReload = false) => {
     if (forceReload) {
         gmailOAuthClient = null;
+        gmailOAuthCredsKey = null;
     }
     if (getGmailApiCredentials()) {
         getOrCreateGmailClient();
@@ -165,9 +217,9 @@ const initializeEmailService = async (forceReload = false) => {
         return;
     }
     try {
-        const smtpHost = process.env.SMTP_HOST;
-        const smtpUser = process.env.SMTP_USER;
-        const smtpPass = process.env.SMTP_PASS;
+        const smtpHost = normalizeEnvValue(process.env.SMTP_HOST);
+        const smtpUser = normalizeEnvValue(process.env.SMTP_USER);
+        const smtpPass = normalizeEnvValue(process.env.SMTP_PASS);
         if (smtpHost && smtpUser && smtpPass) {
             const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
             const secure = process.env.SMTP_SECURE === "true" || port === 465;
@@ -228,10 +280,7 @@ const verifyEmailConnection = async () => {
     const gmailClient = getOrCreateGmailClient();
     if (gmailClient) {
         try {
-            const { token } = await gmailClient.getAccessToken();
-            if (!token) {
-                return { success: false, error: "Failed to acquire Gmail API OAuth access token" };
-            }
+            await acquireGmailAccessToken(gmailClient);
             return { success: true };
         }
         catch (err) {

@@ -158,5 +158,51 @@ describe("emailService", () => {
         "Gmail API error (403): Insufficient Permission",
       );
     });
+
+    it("surfaces detailed OAuth invalid_grant description in sendEmail and verifyEmailConnection", async () => {
+      process.env.GMAIL_CLIENT_ID = "client-id";
+      process.env.GMAIL_CLIENT_SECRET = "client-secret";
+      process.env.GMAIL_REFRESH_TOKEN = "expired-refresh-token";
+
+      const oauthError = Object.assign(new Error("invalid_grant"), {
+        response: {
+          data: {
+            error: "invalid_grant",
+            error_description: "Token has been expired or revoked.",
+          },
+        },
+      });
+
+      vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockRejectedValue(oauthError);
+
+      await expect(sendEmail("rcpt@example.com", "Title", "Body")).rejects.toThrow(
+        /Gmail OAuth error \(invalid_grant\): Token has been expired or revoked\./,
+      );
+
+      const verification = await verifyEmailConnection();
+      expect(verification.success).toBe(false);
+      expect(verification.error).toContain(
+        "Gmail OAuth error (invalid_grant): Token has been expired or revoked.",
+      );
+    });
+
+    it("normalizes quoted/padded GMAIL_* env vars and refreshes OAuth client when token changes", async () => {
+      process.env.GMAIL_CLIENT_ID = '  "client-id-1"  ';
+      process.env.GMAIL_CLIENT_SECRET = " 'client-secret-1' ";
+      process.env.GMAIL_REFRESH_TOKEN = ' "refresh-token-1" ';
+
+      const setCredentialsSpy = vi.spyOn(OAuth2Client.prototype, "setCredentials");
+      vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockResolvedValue({
+        token: "ya29.token-1",
+      } as any);
+
+      expect(await verifyEmailConnection()).toEqual({ success: true });
+      expect(setCredentialsSpy).toHaveBeenCalledWith({ refresh_token: "refresh-token-1" });
+
+      process.env.GMAIL_REFRESH_TOKEN = "refresh-token-2";
+      expect(await verifyEmailConnection()).toEqual({ success: true });
+      expect(setCredentialsSpy).toHaveBeenCalledWith({ refresh_token: "refresh-token-2" });
+      expect(setCredentialsSpy).toHaveBeenCalledTimes(2);
+    });
   });
 });
