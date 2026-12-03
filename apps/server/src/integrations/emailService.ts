@@ -51,12 +51,39 @@ const getOrCreateGmailClient = () => {
 };
 
 /**
+ * Resolves the sender address for outgoing emails, ensuring Gmail/SMTP deliveries
+ * do not fall back to the unverified placeholder domain `noreply@lastwords.app`
+ * when a real authenticated sender email (GMAIL_USER / SMTP_USER) is available.
+ */
+export const resolveFromAddress = (): string => {
+  const configuredFrom = process.env.SMTP_FROM?.trim();
+  const realSenderEmail = process.env.GMAIL_USER?.trim() || process.env.SMTP_USER?.trim();
+
+  if (configuredFrom) {
+    const isPlaceholderDomain = /<\s*noreply@lastwords\.app\s*>|^noreply@lastwords\.app$/i.test(
+      configuredFrom,
+    );
+    if (!isPlaceholderDomain || !realSenderEmail) {
+      return configuredFrom;
+    }
+    return `"Last Words" <${realSenderEmail}>`;
+  }
+
+  if (realSenderEmail) {
+    return `"Last Words" <${realSenderEmail}>`;
+  }
+
+  return '"Last Words" <noreply@lastwords.app>';
+};
+
+/**
  * Sends an email over HTTPS (port 443) via the Gmail REST API.
  */
 const sendViaGmailApi = async (
   fromAddress: string,
   to: string,
   subject: string,
+  text: string,
   html: string,
 ) => {
   const client = getOrCreateGmailClient();
@@ -79,6 +106,7 @@ const sendViaGmailApi = async (
     from: fromAddress,
     to,
     subject,
+    text,
     html,
   });
 
@@ -224,12 +252,10 @@ export const sendEmail = async (
   recipientName?: string | null,
 ) => {
   const mail = buildMessageEmail(subject, content, senderName, recipientName);
-  const fromAddress =
-    process.env.SMTP_FROM ||
-    (process.env.SMTP_USER ? `"Last Words" <${process.env.SMTP_USER}>` : '"Last Words" <noreply@lastwords.app>');
+  const fromAddress = resolveFromAddress();
 
   if (getGmailApiCredentials()) {
-    const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.html);
+    const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.text, mail.html);
     logger.info(`[EmailService] Message sent via Gmail API: ${result.messageId}`);
     return result;
   }
@@ -245,6 +271,7 @@ export const sendEmail = async (
     from: fromAddress,
     to,
     subject: mail.subject,
+    text: mail.text,
     html: mail.html,
   });
 
@@ -323,6 +350,7 @@ export const sendCustomEmail = async (options: CustomEmailOptions) => {
     from: fromAddress,
     to: options.to,
     subject: mail.subject,
+    text: mail.text,
     html: mail.html,
   });
 

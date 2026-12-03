@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   initializeEmailService,
   resetTransporter,
+  resolveFromAddress,
   resolveIPv4Host,
   sendEmail,
   verifyEmailConnection,
@@ -18,6 +19,7 @@ describe("emailService", () => {
     delete process.env.GMAIL_CLIENT_ID;
     delete process.env.GMAIL_CLIENT_SECRET;
     delete process.env.GMAIL_REFRESH_TOKEN;
+    delete process.env.GMAIL_USER;
     delete process.env.GOOGLE_WEB_CLIENT_ID;
     delete process.env.GOOGLE_CLIENT_ID;
     delete process.env.SMTP_HOST;
@@ -118,9 +120,23 @@ describe("emailService", () => {
       const decodedMime = Buffer.from(body.raw, "base64url").toString("utf8");
       expect(decodedMime).toContain("To: rcpt@example.com");
       expect(decodedMime).toContain("Subject: Test Title");
+      expect(decodedMime).toContain("Content-Type: text/plain");
+      expect(decodedMime).toContain("Content-Type: text/html");
       expect(res.messageId).toBe("gmail-msg-123");
 
       expect(await verifyEmailConnection()).toEqual({ success: true });
+    });
+
+    it("overrides placeholder noreply@lastwords.app with GMAIL_USER or SMTP_USER", () => {
+      process.env.SMTP_FROM = '"Last Words" <noreply@lastwords.app>';
+      process.env.SMTP_USER = "owner@gmail.com";
+      expect(resolveFromAddress()).toBe('"Last Words" <owner@gmail.com>');
+
+      process.env.GMAIL_USER = "primary@gmail.com";
+      expect(resolveFromAddress()).toBe('"Last Words" <primary@gmail.com>');
+
+      process.env.SMTP_FROM = '"Custom Sender" <custom@example.com>';
+      expect(resolveFromAddress()).toBe('"Custom Sender" <custom@example.com>');
     });
 
     it("surfaces Gmail API error messages cleanly", async () => {

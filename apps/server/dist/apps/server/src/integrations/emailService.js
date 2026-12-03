@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = void 0;
+exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = exports.resolveFromAddress = void 0;
 const dns_1 = __importDefault(require("dns"));
 const google_auth_library_1 = require("google-auth-library");
 const net_1 = __importDefault(require("net"));
@@ -42,9 +42,30 @@ const getOrCreateGmailClient = () => {
     return gmailOAuthClient;
 };
 /**
+ * Resolves the sender address for outgoing emails, ensuring Gmail/SMTP deliveries
+ * do not fall back to the unverified placeholder domain `noreply@lastwords.app`
+ * when a real authenticated sender email (GMAIL_USER / SMTP_USER) is available.
+ */
+const resolveFromAddress = () => {
+    const configuredFrom = process.env.SMTP_FROM?.trim();
+    const realSenderEmail = process.env.GMAIL_USER?.trim() || process.env.SMTP_USER?.trim();
+    if (configuredFrom) {
+        const isPlaceholderDomain = /<\s*noreply@lastwords\.app\s*>|^noreply@lastwords\.app$/i.test(configuredFrom);
+        if (!isPlaceholderDomain || !realSenderEmail) {
+            return configuredFrom;
+        }
+        return `"Last Words" <${realSenderEmail}>`;
+    }
+    if (realSenderEmail) {
+        return `"Last Words" <${realSenderEmail}>`;
+    }
+    return '"Last Words" <noreply@lastwords.app>';
+};
+exports.resolveFromAddress = resolveFromAddress;
+/**
  * Sends an email over HTTPS (port 443) via the Gmail REST API.
  */
-const sendViaGmailApi = async (fromAddress, to, subject, html) => {
+const sendViaGmailApi = async (fromAddress, to, subject, text, html) => {
     const client = getOrCreateGmailClient();
     if (!client) {
         throw new Error("Gmail API OAuth credentials are not configured");
@@ -62,6 +83,7 @@ const sendViaGmailApi = async (fromAddress, to, subject, html) => {
         from: fromAddress,
         to,
         subject,
+        text,
         html,
     });
     const rawBuffer = Buffer.isBuffer(compiled.message)
@@ -178,10 +200,9 @@ const initializeEmailService = async (forceReload = false) => {
 exports.initializeEmailService = initializeEmailService;
 const sendEmail = async (to, subject, content, senderName, recipientName) => {
     const mail = (0, emailTemplates_1.buildMessageEmail)(subject, content, senderName, recipientName);
-    const fromAddress = process.env.SMTP_FROM ||
-        (process.env.SMTP_USER ? `"Last Words" <${process.env.SMTP_USER}>` : '"Last Words" <noreply@lastwords.app>');
+    const fromAddress = (0, exports.resolveFromAddress)();
     if (getGmailApiCredentials()) {
-        const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.html);
+        const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.text, mail.html);
         loggers_1.logger.info(`[EmailService] Message sent via Gmail API: ${result.messageId}`);
         return result;
     }
@@ -195,6 +216,7 @@ const sendEmail = async (to, subject, content, senderName, recipientName) => {
         from: fromAddress,
         to,
         subject: mail.subject,
+        text: mail.text,
         html: mail.html,
     });
     const previewUrl = nodemailer_1.default.getTestMessageUrl(info);
@@ -249,6 +271,7 @@ const sendCustomEmail = async (options) => {
         from: fromAddress,
         to: options.to,
         subject: mail.subject,
+        text: mail.text,
         html: mail.html,
     });
     const previewUrl = nodemailer_1.default.getTestMessageUrl(info);
