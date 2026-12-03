@@ -6,8 +6,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.runPushReminderService = exports.evaluateUserReminder = void 0;
 const client_1 = require("@prisma/client");
 const prisma_1 = __importDefault(require("../config/prisma"));
+const emailService_1 = require("../integrations/emailService");
 const loggers_1 = require("../utils/loggers");
-const pushNotificationService_1 = __importDefault(require("./pushNotificationService"));
 const MS_PER_HOUR = 1000 * 60 * 60;
 const MS_PER_DAY = MS_PER_HOUR * 24;
 const evaluateUserReminder = (params) => {
@@ -22,72 +22,42 @@ const evaluateUserReminder = (params) => {
             const daysText = minDaysRemaining === 0 ? "today" : "in 1 day";
             return {
                 kind: "INACTIVITY_WARNING",
-                payload: {
-                    title: "Final Warning: Vault Dispatch Imminent",
-                    body: `You have ${pendingMessageCount} message(s) scheduled to send ${daysText} if you do not open the app. Tap now to reset your timer.`,
-                    priority: "high",
-                    data: {
-                        type: "INACTIVITY_WARNING",
-                        tier: "FINAL_GRACE",
-                        daysRemaining: minDaysRemaining,
-                        messageCount: pendingMessageCount,
-                    },
-                },
+                tier: "FINAL_GRACE",
+                subject: "Final Warning: Vault Dispatch Imminent",
+                body: `You have ${pendingMessageCount} message(s) scheduled to send ${daysText} if you do not log in or confirm your Life Pulse.`,
             };
         }
         if (minDaysRemaining <= 7) {
             return {
                 kind: "INACTIVITY_WARNING",
-                payload: {
-                    title: "Inactivity Alert: Vault Message Pending",
-                    body: `You have ${pendingMessageCount} message(s) scheduled to be sent in ${minDaysRemaining} day(s) if you do not open the app. Tap to confirm you are safe.`,
-                    priority: "high",
-                    data: {
-                        type: "INACTIVITY_WARNING",
-                        tier: "URGENT_7D",
-                        daysRemaining: minDaysRemaining,
-                        messageCount: pendingMessageCount,
-                    },
-                },
+                tier: "URGENT_7D",
+                subject: "Inactivity Alert: Vault Message Pending",
+                body: `You have ${pendingMessageCount} message(s) scheduled to be sent in ${minDaysRemaining} day(s) if you do not log in to Last Words.`,
             };
         }
         return {
             kind: "INACTIVITY_WARNING",
-            payload: {
-                title: "Advance Reminder: Check-In Needed Soon",
-                body: `You have ${pendingMessageCount} message(s) scheduled in ${minDaysRemaining} day(s). Open Last Words to refresh your inactivity timer.`,
-                priority: "high",
-                data: {
-                    type: "INACTIVITY_WARNING",
-                    tier: "ADVANCE_14D",
-                    daysRemaining: minDaysRemaining,
-                    messageCount: pendingMessageCount,
-                },
-            },
+            tier: "ADVANCE_14D",
+            subject: "Advance Reminder: Check-In Needed Soon",
+            body: `You have ${pendingMessageCount} message(s) scheduled in ${minDaysRemaining} day(s). Log in to Last Words to refresh your inactivity timer.`,
         };
     }
     // Heartbeat check-in reminder every ~2 days once user has been inactive 5+ days
     if (daysPassed >= 5 && hoursSinceLastReminder >= 47) {
         return {
             kind: "HEARTBEAT_REMINDER",
-            payload: {
-                title: "Last Words Check-In",
-                body: "You haven't checked in recently. Open Last Words to keep your inactivity timer reset.",
-                priority: "high",
-                data: {
-                    type: "HEARTBEAT_REMINDER",
-                    daysInactive: daysPassed,
-                },
-            },
+            tier: "HEARTBEAT_REMINDER",
+            subject: "Last Words Check-In Reminder",
+            body: `It has been ${daysPassed} day(s) since your last check-in. Open Last Words and sign in to keep your inactivity timer reset.`,
         };
     }
     return null;
 };
 exports.evaluateUserReminder = evaluateUserReminder;
 /**
- * Executes the push notification reminder engine.
- * Sends warnings to users whose messages will be triggered within 14 days if they do not open the app,
- * and periodic check-in reminders to users inactive for 5+ days.
+ * Executes the email-only inactivity reminder engine.
+ * Sends email warnings to users whose messages will be triggered within 14 days,
+ * and periodic check-in reminder emails to users inactive for 5+ days.
  */
 const runPushReminderService = async () => {
     const startDate = new Date();
@@ -104,22 +74,20 @@ const runPushReminderService = async () => {
         heartbeatRemindersCount: 0,
     };
     try {
-        const usersWithDevices = await prisma_1.default.user.findMany({
+        const usersToCheck = await prisma_1.default.user.findMany({
             where: {
                 archived: false,
-                deviceTokens: {
-                    some: {},
+                email: {
+                    not: null,
                 },
             },
             select: {
                 id: true,
                 name: true,
+                email: true,
                 lastLoginAt: true,
                 lastReminderSentAt: true,
                 defaultTriggerAfterDays: true,
-                deviceTokens: {
-                    select: { token: true },
-                },
                 messages: {
                     where: {
                         status: client_1.MessageStatus.PENDING,
@@ -132,11 +100,11 @@ const runPushReminderService = async () => {
                 },
             },
         });
-        summary.totalUsersChecked = usersWithDevices.length;
+        summary.totalUsersChecked = usersToCheck.length;
         const now = Date.now();
-        for (const user of usersWithDevices) {
-            const tokens = user.deviceTokens.map((d) => d.token).filter(Boolean);
-            if (tokens.length === 0)
+        for (const user of usersToCheck) {
+            const targetEmail = user.email?.trim();
+            if (!targetEmail)
                 continue;
             const lastLogin = new Date(user.lastLoginAt).getTime();
             const daysPassed = Math.floor((now - lastLogin) / MS_PER_DAY);
@@ -163,12 +131,14 @@ const runPushReminderService = async () => {
             });
             if (!decision)
                 continue;
-            const sendResults = await pushNotificationService_1.default.sendPushNotification(tokens, decision.payload);
-            const deliveredCount = sendResults.filter((r) => r.status === "ok").length;
-            const failedCount = sendResults.filter((r) => r.status === "error").length;
-            summary.notificationsSent += deliveredCount;
-            summary.notificationsFailed += failedCount;
-            if (deliveredCount > 0) {
+            try {
+                await (0, emailService_1.sendReminderEmail)(targetEmail, {
+                    subject: decision.subject,
+                    body: decision.body,
+                    userName: user.name,
+                    tier: decision.tier,
+                });
+                summary.notificationsSent++;
                 if (decision.kind === "INACTIVITY_WARNING") {
                     summary.inactivityWarningsCount++;
                 }
@@ -180,8 +150,12 @@ const runPushReminderService = async () => {
                     data: { lastReminderSentAt: new Date() },
                 });
             }
+            catch (err) {
+                summary.notificationsFailed++;
+                loggers_1.logger.error(`[PushReminderService] Failed sending reminder email to user ${user.id}:`, err);
+            }
         }
-        (0, loggers_1.messageJobLogger)(`[PushReminderService] Checked ${summary.totalUsersChecked} mobile users. Dispatched ${summary.notificationsSent} push notifications, ${summary.notificationsFailed} failed (${summary.inactivityWarningsCount} imminent dispatch warnings, ${summary.heartbeatRemindersCount} heartbeat reminders).`);
+        (0, loggers_1.messageJobLogger)(`[PushReminderService] Checked ${summary.totalUsersChecked} users. Dispatched ${summary.notificationsSent} reminder email(s), ${summary.notificationsFailed} failed (${summary.inactivityWarningsCount} imminent dispatch warnings, ${summary.heartbeatRemindersCount} heartbeat reminders).`);
         cronJobExecution = {
             ...cronJobExecution,
             successCount: summary.notificationsSent,

@@ -331,20 +331,6 @@ export const api = {
       });
     },
 
-    async registerPushToken(token: string, platform?: string) {
-      return apiRequest<{ message: string; token: string }>("/users/push-token", {
-        method: "POST",
-        body: JSON.stringify({ token, platform }),
-      });
-    },
-
-    async removePushToken(token: string) {
-      return apiRequest<{ message: string }>("/users/push-token", {
-        method: "DELETE",
-        body: JSON.stringify({ token }),
-      });
-    },
-
     async verifyPassword(password: string) {
       return apiRequest<{ verified: boolean; message: string }>(
         "/users/verify-password",

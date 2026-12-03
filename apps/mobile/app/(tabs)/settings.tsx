@@ -454,7 +454,7 @@ export default function SettingsScreen() {
               <View style={styles.timelineContent}>
                 <Text style={[styles.timelineTitle, { color: colors.text }]}>14 Days Remaining: Gentle Reminder</Text>
                 <Text style={[styles.timelineDesc, { color: colors.textMuted }]}>
-                  Push notification reminding you to open the app or confirm life pulse.
+                  Email reminder prompting you to open the app or confirm life pulse.
                 </Text>
               </View>
             </View>
@@ -464,7 +464,7 @@ export default function SettingsScreen() {
               <View style={styles.timelineContent}>
                 <Text style={[styles.timelineTitle, { color: colors.warning }]}>7 Days Remaining: Urgent Notice</Text>
                 <Text style={[styles.timelineDesc, { color: colors.textMuted }]}>
-                  High-priority push alert and warning email sent to your registered address.
+                  High-priority warning email sent to your registered address.
                 </Text>
               </View>
             </View>

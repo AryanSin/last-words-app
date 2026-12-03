@@ -9,7 +9,7 @@ const pushReminderService_1 = require("../services/pushReminderService");
 const loggers_1 = require("../utils/loggers");
 let isRunning = false;
 // Default: Runs daily at 09:00 AM server time (configurable via env)
-exports.PUSH_REMINDER_CRON = process.env.PUSH_REMINDER_CRON || "0 */12 * * *";
+exports.PUSH_REMINDER_CRON = process.env.PUSH_REMINDER_CRON || "0 17 * * *";
 const pushReminderJob = node_cron_1.default.schedule(exports.PUSH_REMINDER_CRON, async () => {
     if (isRunning)
         return;

@@ -20,7 +20,6 @@ import "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Colors } from "../constants/theme";
 import { useColorScheme } from "../hooks/use-color-scheme";
-import { registerPushNotificationListeners } from "../services/pushNotificationService";
 import { useAuthStore } from "../store/useAuthStore";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -91,15 +90,6 @@ export default function RootLayout() {
       subscription.remove();
     };
   }, [initAuth, performBackgroundCheckIn, trySilentTokenRefresh]);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-
-    return registerPushNotificationListeners(() => {
-      performBackgroundCheckIn();
-      router.replace("/(tabs)");
-    });
-  }, [isAuthenticated, performBackgroundCheckIn, router]);
 
   const vaultTheme = {
     ...NavDarkTheme,

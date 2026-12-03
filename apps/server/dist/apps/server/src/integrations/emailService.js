@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = exports.resolveFromAddress = void 0;
+exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendReminderEmail = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = exports.resolveFromAddress = void 0;
 const dns_1 = __importDefault(require("dns"));
 const google_auth_library_1 = require("google-auth-library");
 const net_1 = __importDefault(require("net"));
@@ -250,8 +250,7 @@ const initializeEmailService = async (forceReload = false) => {
     }
 };
 exports.initializeEmailService = initializeEmailService;
-const sendEmail = async (to, subject, content, senderName, recipientName) => {
-    const mail = (0, emailTemplates_1.buildMessageEmail)(subject, content, senderName, recipientName);
+const sendPreparedEmail = async (to, mail) => {
     const fromAddress = (0, exports.resolveFromAddress)();
     if (getGmailApiCredentials()) {
         const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.text, mail.html);
@@ -275,7 +274,16 @@ const sendEmail = async (to, subject, content, senderName, recipientName) => {
     loggers_1.logger.info(`[EmailService] Message sent: ${info.messageId} | Preview: ${previewUrl}`);
     return { messageId: info.messageId, previewUrl };
 };
+const sendEmail = async (to, subject, content, senderName, recipientName) => {
+    const mail = (0, emailTemplates_1.buildMessageEmail)(subject, content, senderName, recipientName);
+    return sendPreparedEmail(to, mail);
+};
 exports.sendEmail = sendEmail;
+const sendReminderEmail = async (to, params) => {
+    const mail = (0, emailTemplates_1.buildReminderEmail)(params);
+    return sendPreparedEmail(to, mail);
+};
+exports.sendReminderEmail = sendReminderEmail;
 const verifyEmailConnection = async () => {
     const gmailClient = getOrCreateGmailClient();
     if (gmailClient) {

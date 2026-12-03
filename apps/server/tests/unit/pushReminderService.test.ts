@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import prisma from "../../src/config/prisma";
-import { pushNotificationService } from "../../src/services/pushNotificationService";
+import * as emailService from "../../src/integrations/emailService";
 import {
   evaluateUserReminder,
   runPushReminderService,
 } from "../../src/services/pushReminderService";
 
-describe("pushReminderService", () => {
+describe("pushReminderService (email-only)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -20,7 +20,7 @@ describe("pushReminderService", () => {
         hoursSinceLastReminder: Infinity,
       });
       expect(grace?.kind).toBe("INACTIVITY_WARNING");
-      expect(grace?.payload.data?.tier).toBe("FINAL_GRACE");
+      expect(grace?.tier).toBe("FINAL_GRACE");
 
       const urgent = evaluateUserReminder({
         daysPassed: 25,
@@ -29,7 +29,7 @@ describe("pushReminderService", () => {
         hoursSinceLastReminder: Infinity,
       });
       expect(urgent?.kind).toBe("INACTIVITY_WARNING");
-      expect(urgent?.payload.data?.tier).toBe("URGENT_7D");
+      expect(urgent?.tier).toBe("URGENT_7D");
 
       const advance = evaluateUserReminder({
         daysPassed: 18,
@@ -38,7 +38,7 @@ describe("pushReminderService", () => {
         hoursSinceLastReminder: Infinity,
       });
       expect(advance?.kind).toBe("INACTIVITY_WARNING");
-      expect(advance?.payload.data?.tier).toBe("ADVANCE_14D");
+      expect(advance?.tier).toBe("ADVANCE_14D");
     });
 
     it("enforces cooldowns so repeated cron runs do not spam", () => {
@@ -63,26 +63,26 @@ describe("pushReminderService", () => {
   });
 
   describe("runPushReminderService", () => {
-    it("only increments sent counts and lastReminderSentAt when push delivery succeeds", async () => {
+    it("sends email reminders without requiring device tokens and only updates lastReminderSentAt on success", async () => {
       const sixDaysAgo = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
 
       vi.spyOn(prisma.user, "findMany").mockResolvedValue([
         {
           id: 1,
-          name: "Failed User",
+          name: "Failed Email User",
+          email: "fail@example.com",
           lastLoginAt: sixDaysAgo,
           lastReminderSentAt: null,
           defaultTriggerAfterDays: 30,
-          deviceTokens: [{ token: "ExponentPushToken[bad]" }],
           messages: [],
         },
         {
           id: 2,
-          name: "Healthy User",
+          name: "Healthy Email User",
+          email: "good@example.com",
           lastLoginAt: sixDaysAgo,
           lastReminderSentAt: null,
           defaultTriggerAfterDays: 30,
-          deviceTokens: [{ token: "ExponentPushToken[good]" }],
           messages: [],
         },
       ] as any);
@@ -90,11 +90,23 @@ describe("pushReminderService", () => {
       const userUpdateSpy = vi.spyOn(prisma.user, "update").mockResolvedValue({} as any);
       const jobCreateSpy = vi.spyOn(prisma.jobExecution, "create").mockResolvedValue({} as any);
 
-      vi.spyOn(pushNotificationService, "sendPushNotification")
-        .mockResolvedValueOnce([{ token: "ExponentPushToken[bad]", status: "error", message: "DeviceNotRegistered" }])
-        .mockResolvedValueOnce([{ token: "ExponentPushToken[good]", status: "ok" }]);
+      const sendReminderSpy = vi
+        .spyOn(emailService, "sendReminderEmail")
+        .mockRejectedValueOnce(new Error("Email delivery failed"))
+        .mockResolvedValueOnce({ messageId: "reminder-msg-1", previewUrl: false });
 
       const summary = await runPushReminderService();
+
+      expect(sendReminderSpy).toHaveBeenCalledTimes(2);
+      expect(sendReminderSpy).toHaveBeenNthCalledWith(
+        2,
+        "good@example.com",
+        expect.objectContaining({
+          subject: "Last Words Check-In Reminder",
+          userName: "Healthy Email User",
+          tier: "HEARTBEAT_REMINDER",
+        }),
+      );
 
       expect(summary).toEqual({
         totalUsersChecked: 2,

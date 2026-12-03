@@ -46,13 +46,6 @@
             "backgroundColor": "#080C14"
           }
         }
-      ],
-      [
-        "expo-notifications",
-        {
-          "color": "#0EA5E9",
-          "defaultChannel": "inactivity-reminders"
-        }
       ]
     ],
     "experiments": {

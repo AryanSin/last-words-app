@@ -2,7 +2,11 @@ import dns from "dns";
 import { OAuth2Client } from "google-auth-library";
 import net from "net";
 import nodemailer from "nodemailer";
-import { buildMessageEmail } from "../templates/emailTemplates";
+import {
+  buildMessageEmail,
+  buildReminderEmail,
+  ReminderEmailParams,
+} from "../templates/emailTemplates";
 import { logger } from "../utils/loggers";
 
 // Prefer IPv4 DNS lookups to avoid TCP SYN hang on systems without IPv6 route
@@ -314,14 +318,10 @@ export const initializeEmailService = async (forceReload: boolean = false) => {
   }
 };
 
-export const sendEmail = async (
+const sendPreparedEmail = async (
   to: string,
-  subject: string,
-  content: string,
-  senderName?: string | null,
-  recipientName?: string | null,
+  mail: { subject: string; text: string; html: string },
 ) => {
-  const mail = buildMessageEmail(subject, content, senderName, recipientName);
   const fromAddress = resolveFromAddress();
 
   if (getGmailApiCredentials()) {
@@ -349,6 +349,25 @@ export const sendEmail = async (
   logger.info(`[EmailService] Message sent: ${info.messageId} | Preview: ${previewUrl}`);
 
   return { messageId: info.messageId, previewUrl };
+};
+
+export const sendEmail = async (
+  to: string,
+  subject: string,
+  content: string,
+  senderName?: string | null,
+  recipientName?: string | null,
+) => {
+  const mail = buildMessageEmail(subject, content, senderName, recipientName);
+  return sendPreparedEmail(to, mail);
+};
+
+export const sendReminderEmail = async (
+  to: string,
+  params: ReminderEmailParams,
+) => {
+  const mail = buildReminderEmail(params);
+  return sendPreparedEmail(to, mail);
 };
 
 export const verifyEmailConnection = async (): Promise<{ success: boolean; error?: string }> => {

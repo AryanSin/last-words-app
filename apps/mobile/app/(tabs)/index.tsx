@@ -400,7 +400,7 @@ export default function DashboardScreen() {
                       <Text style={[styles.stepBadgeText, { color: colors.primary }]}>14 DAYS PRIOR</Text>
                     </View>
                     <Text style={[styles.stepDesc, { color: colors.textMuted }]}>
-                      Gentle push notification to tap your life pulse and refresh your timer.
+                      Gentle email reminder to tap your life pulse and refresh your timer.
                     </Text>
                   </View>
                 </View>
@@ -426,7 +426,7 @@ export default function DashboardScreen() {
                       <Text style={[styles.stepBadgeText, { color: colors.warning }]}>7 DAYS PRIOR</Text>
                     </View>
                     <Text style={[styles.stepDesc, { color: colors.textMuted }]}>
-                      High-priority push alert and email sent directly to your registered account.
+                      High-priority warning email sent directly to your registered account.
                     </Text>
                   </View>
                 </View>

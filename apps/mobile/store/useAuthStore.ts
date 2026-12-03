@@ -1,9 +1,5 @@
 import { create } from "zustand";
 import { api, setOnSessionExpired } from "../services/apiClient";
-import {
-  syncPushTokenWithBackend,
-  unregisterPushTokenFromBackend,
-} from "../services/pushNotificationService";
 import { StoredUser, tokenStorage } from "../services/tokenStorage";
 
 function decodeJwtPayload(token: string): { exp?: number; [key: string]: any } | null {
@@ -104,9 +100,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           set({ user: updated });
         }
       }
-
-      // Sync push token in background
-      syncPushTokenWithBackend().catch(() => {});
     } catch {
       // Silently ignore background check-in failures
     }
@@ -160,7 +153,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
           // Background sync
           get().performBackgroundCheckIn();
-          syncPushTokenWithBackend().catch(() => {});
           return;
         }
       } catch (err: any) {
@@ -197,21 +189,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const res = await api.auth.login({ email, password });
     await tokenStorage.saveAuthSession(res.accessToken, res.refreshToken, res.user);
     set({ user: res.user, isAuthenticated: true });
-    syncPushTokenWithBackend().catch(() => {});
   },
 
   register: async (name, email, password) => {
     const res = await api.auth.register({ name, email, password });
     await tokenStorage.saveAuthSession(res.accessToken, res.refreshToken, res.user);
     set({ user: res.user, isAuthenticated: true });
-    syncPushTokenWithBackend().catch(() => {});
   },
 
   loginWithGoogle: async (idToken: string) => {
     const res = await api.auth.googleAuth({ idToken });
     await tokenStorage.saveAuthSession(res.accessToken, res.refreshToken, res.user);
     set({ user: res.user, isAuthenticated: true });
-    syncPushTokenWithBackend().catch(() => {});
   },
 
   sendWhatsAppOtp: async (phoneNumber) => {
@@ -223,7 +212,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const res = await api.auth.verifyOtp({ phoneNumber, otp, name });
     await tokenStorage.saveAuthSession(res.accessToken, res.refreshToken, res.user);
     set({ user: res.user, isAuthenticated: true });
-    syncPushTokenWithBackend().catch(() => {});
   },
 
   checkIn: async (biometricVerified?: boolean) => {
@@ -238,7 +226,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await tokenStorage.setUser(updated);
       set({ user: updated });
     }
-    syncPushTokenWithBackend().catch(() => {});
     return res.message;
   },
 
@@ -266,10 +253,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // 2. Dispatch background server revocation without blocking user
     (async () => {
       try {
-        await Promise.allSettled([
-          unregisterPushTokenFromBackend().catch(() => {}),
-          api.auth.logout().catch(() => {}),
-        ]);
+        await api.auth.logout().catch(() => {});
       } catch {}
     })();
   },
