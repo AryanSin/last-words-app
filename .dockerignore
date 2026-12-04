@@ -1,0 +1,15 @@
+.git
+.gitignore
+node_modules
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+**/*.apk
+**/*.aab
+**/*.keystore
+apps/server/logs
+apps/server/dist
+apps/mobile/android/app/build
+apps/mobile/.expo

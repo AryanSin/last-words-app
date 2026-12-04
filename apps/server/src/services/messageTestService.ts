@@ -11,7 +11,7 @@ import {
   TwilioWhatsAppService,
   whatsappService,
 } from "../integrations/whatsappService";
-import { emailQueue } from "../queues/emailQueue";
+import { emailQueue, QueueJobOwner } from "../queues/emailQueue";
 import { pushNotificationService } from "./pushNotificationService";
 import { logger } from "../utils/loggers";
 
@@ -67,7 +67,6 @@ export const runMessageDeliveryTest = async (
   const targetEmail =
     params.recipientEmail ||
     currentUser?.email ||
-    process.env.SMTP_USER ||
     "test-recipient@example.com";
 
   const targetPhone =
@@ -181,7 +180,6 @@ export const runMessageDeliveryTest = async (
                 previewUrl: sendRes.previewUrl,
                 durationMs: Date.now() - serviceStartTime,
                 details: {
-                  host: process.env.SMTP_HOST || "smtp.ethereal.email (fallback)",
                   mode: process.env.SMTP_HOST ? "live_smtp" : "ethereal_test_inbox",
                   sync: true,
                 },
@@ -195,6 +193,7 @@ export const runMessageDeliveryTest = async (
               content,
               senderName: currentUser?.name || "Last Words Admin",
               recipientName: "Test Recipient",
+              ownerId: currentUser?.id ?? "operator",
               customOptions:
                 params.smtpHost && params.smtpUser && params.smtpPass
                   ? {
@@ -223,7 +222,7 @@ export const runMessageDeliveryTest = async (
                 queue: "emailQueue",
                 jobId,
                 mode: "background_mailing_queue",
-                host: params.smtpHost || process.env.SMTP_HOST || "smtp.gmail.com",
+                host: params.smtpHost ? params.smtpHost : "configured_mail_transport",
                 message:
                   "Test mail added to queue successfully. Processing in background without timeouts.",
               },
@@ -238,7 +237,7 @@ export const runMessageDeliveryTest = async (
             error: err?.message || String(err),
             durationMs: Date.now() - serviceStartTime,
             details: {
-              host: params.smtpHost || process.env.SMTP_HOST || "none",
+              host: params.smtpHost ? params.smtpHost : "configured_mail_transport",
             },
           };
         }
@@ -247,11 +246,17 @@ export const runMessageDeliveryTest = async (
 
       case "twilio": {
         try {
-          const twilioClient = new TwilioWhatsAppService(
-            params.twilioAccountSid,
-            params.twilioAuthToken,
-            params.twilioFromNumber,
+          // Do not pair caller-supplied accountSid with server TWILIO_AUTH_TOKEN
+          const customCredsProvided = Boolean(
+            params.twilioAccountSid || params.twilioAuthToken || params.twilioFromNumber,
           );
+          const twilioClient = customCredsProvided
+            ? new TwilioWhatsAppService(
+                params.twilioAccountSid || "",
+                params.twilioAuthToken || "",
+                params.twilioFromNumber || "",
+              )
+            : new TwilioWhatsAppService();
           const mode = params.twilioMode || "whatsapp";
           let sendRes;
 
@@ -326,6 +331,16 @@ export const runMessageDeliveryTest = async (
       }
 
       case "dev": {
+        if (process.env.NODE_ENV === "production") {
+          results["dev"] = {
+            success: false,
+            provider: "dev",
+            recipient: targetPhone,
+            error: "Dev provider is disabled in production.",
+            durationMs: Date.now() - serviceStartTime,
+          };
+          break;
+        }
         try {
           const devClient = new DevWhatsAppService();
           const sendRes = await devClient.sendMessage(targetPhone, content, title);
@@ -446,11 +461,14 @@ export const runMessageDeliveryTest = async (
   };
 };
 
-export const getQueuedMailJobStatus = (jobId: string) => {
-  return emailQueue.getJobStatus(jobId);
+export const getQueuedMailJobStatus = (
+  jobId: string,
+  requesterOwner: QueueJobOwner,
+) => {
+  return emailQueue.getJobStatus(jobId, requesterOwner);
 };
 
-export const getRecentQueuedMailJobs = () => {
-  return emailQueue.getRecentJobs();
+export const getRecentQueuedMailJobs = (requesterOwner: QueueJobOwner) => {
+  return emailQueue.getRecentJobs(requesterOwner);
 };
 

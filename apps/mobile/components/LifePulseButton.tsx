@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -12,8 +12,10 @@ import {
   View,
   ViewStyle,
 } from "react-native";
+import { Fonts } from "../constants/theme";
 import { useTheme } from "../hooks/use-theme-color";
 import { biometricService, BiometricStatus } from "../services/biometricService";
+import { WaxSealMark } from "./ArchivalMarks";
 
 interface LifePulseButtonProps {
   onCheckIn: (biometricVerified: boolean) => Promise<void>;
@@ -26,25 +28,30 @@ export const LifePulseButton: React.FC<LifePulseButtonProps> = ({
   isLoading = false,
   style,
 }) => {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [biometricInfo, setBiometricInfo] = useState<BiometricStatus | null>(null);
+  const [biometricsEnabled, setBiometricsEnabled] = useState(false);
 
-  // Pulse ring animation
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const [pulseAnim] = useState(() => new Animated.Value(1));
 
   useEffect(() => {
-    biometricService.getStatus().then(setBiometricInfo);
+    Promise.all([biometricService.getStatus(), biometricService.isEnabled()]).then(
+      ([status, enabled]) => {
+        setBiometricInfo(status);
+        setBiometricsEnabled(enabled);
+      },
+    );
 
     const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
-          toValue: 1.15,
-          duration: 1200,
+          toValue: 1.12,
+          duration: 1600,
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 1200,
+          duration: 1600,
           useNativeDriver: true,
         }),
       ]),
@@ -57,7 +64,6 @@ export const LifePulseButton: React.FC<LifePulseButtonProps> = ({
   const handlePress = async () => {
     if (isLoading) return;
 
-    // Trigger immediate light haptic feedback
     if (Platform.OS !== "web") {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     }
@@ -67,15 +73,11 @@ export const LifePulseButton: React.FC<LifePulseButtonProps> = ({
 
     if (isBiometricsOn && biometricInfo?.hasHardware && biometricInfo?.isEnrolled) {
       verified = await biometricService.authenticate(
-        "Confirm your identity to refresh the Last Words timer",
+        "Confirm your identity to renew your Last Words check-in",
       );
       if (!verified) {
-        // User cancelled or biometric authentication failed
         return;
       }
-    } else {
-      // Non-biometric or fallback confirmation
-      verified = false;
     }
 
     if (Platform.OS !== "web") {
@@ -85,87 +87,80 @@ export const LifePulseButton: React.FC<LifePulseButtonProps> = ({
     await onCheckIn(verified);
   };
 
-  const biometricLabel =
-    biometricInfo?.biometricType === "Face ID"
-      ? "Verify with Face ID to refresh"
-      : biometricInfo?.biometricType === "Touch ID / Fingerprint"
-        ? "Verify with Fingerprint to refresh"
-        : "Tap to verify life & reset switch";
+  const usesBiometricPrompt =
+    biometricsEnabled && biometricInfo?.hasHardware && biometricInfo?.isEnrolled;
+
+  const helperCopy = usesBiometricPrompt
+    ? biometricInfo?.biometricType === "Face ID"
+      ? "Tap to confirm with Face ID"
+      : "Tap to confirm with Fingerprint"
+    : "One tap renews your quiet check-in cycle";
 
   return (
     <TouchableOpacity
       style={[
         styles.button,
         {
-          backgroundColor: isDark ? "#0D1826" : "#E0F2FE",
-          borderColor: colors.pulseEmerald,
-          shadowColor: colors.pulseEmerald,
+          backgroundColor: colors.primary,
+          borderColor: colors.primary,
         },
         isLoading && styles.disabled,
         style,
       ]}
       onPress={handlePress}
       disabled={isLoading}
-      activeOpacity={0.85}
+      activeOpacity={0.86}
       accessible={true}
       accessibilityRole="button"
-      accessibilityLabel="Confirm Life Pulse"
-      accessibilityHint={biometricLabel}
+      accessibilityLabel="I am here, confirm pulse"
+      accessibilityHint={helperCopy}
       accessibilityState={{ disabled: isLoading, busy: isLoading }}
     >
-      {/* Icon with animated subtle pulse ring */}
-      <View style={styles.iconContainer}>
+      <View style={styles.emblemWrap}>
         <Animated.View
           style={[
-            styles.pulseRing,
+            styles.halo,
             {
-              backgroundColor: colors.pulseEmeraldSurface,
+              backgroundColor: colors.onPrimary,
               transform: [{ scale: pulseAnim }],
             },
           ]}
         />
-        <View
-          style={[
-            styles.innerCircle,
-            { backgroundColor: isDark ? "#064E3B" : "#D1FAE5" },
-          ]}
-        >
-          {isLoading ? (
-            <ActivityIndicator color={colors.pulseEmerald} size="small" />
-          ) : (
-            <Ionicons
-              name={
-                biometricInfo?.biometricType === "Face ID"
-                  ? "scan-outline"
-                  : "finger-print-outline"
-              }
-              size={28}
-              color={colors.pulseEmerald}
-            />
-          )}
-        </View>
+        {isLoading ? (
+          <View style={[styles.loaderCircle, { backgroundColor: colors.goldSurface }]}>
+            <ActivityIndicator color={colors.gold} size="small" />
+          </View>
+        ) : (
+          <WaxSealMark
+            size={40}
+            fill={colors.gold}
+            stroke={colors.goldBorder}
+            innerColor="#FFFDF8"
+          />
+        )}
       </View>
 
       <View style={styles.textContainer}>
-        <Text style={[styles.mainText, { color: isDark ? "#FFFFFF" : colors.text }]}>
-          CONFIRM LIFE PULSE
+        <Text style={[styles.mainText, { color: colors.onPrimary }]}>
+          I’m Here · Confirm Pulse
         </Text>
-        <Text style={[styles.subText, { color: colors.textMuted }]}>
-          {biometricLabel}
+        <Text style={[styles.subText, { color: colors.onPrimary }]}>
+          {helperCopy}
         </Text>
       </View>
 
-      <View
-        style={[
-          styles.actionArrow,
-          {
-            backgroundColor: colors.pulseEmeraldSurface,
-            borderColor: isDark ? "rgba(16, 185, 129, 0.35)" : "rgba(5, 150, 105, 0.3)",
-            borderWidth: 1,
-          },
-        ]}
-      >
-        <Ionicons name="checkmark" size={18} color={colors.pulseEmerald} />
+      <View style={[styles.actionIconWrap, { borderColor: "rgba(255,255,255,0.28)" }]}>
+        <Ionicons
+          name={
+            usesBiometricPrompt
+              ? biometricInfo?.biometricType === "Face ID"
+                ? "scan-outline"
+                : "finger-print-outline"
+              : "checkmark"
+          }
+          size={18}
+          color={colors.onPrimary}
+        />
       </View>
     </TouchableOpacity>
   );
@@ -175,60 +170,58 @@ const styles = StyleSheet.create({
   button: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 64,
+    minHeight: 68,
     paddingVertical: 14,
     paddingHorizontal: 16,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    marginBottom: 20,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.18,
-    shadowRadius: 10,
-    elevation: 4,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 14,
   },
   disabled: {
-    opacity: 0.65,
+    opacity: 0.72,
   },
-  iconContainer: {
-    width: 48,
-    height: 48,
+  emblemWrap: {
+    width: 44,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
   },
-  pulseRing: {
+  halo: {
     position: "absolute",
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    opacity: 0.16,
   },
-  innerCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+  loaderCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
   },
   textContainer: {
     flex: 1,
-    marginLeft: 14,
   },
   mainText: {
-    fontSize: 15,
-    fontWeight: "900",
-    letterSpacing: 1.2,
+    fontFamily: Fonts?.serif,
+    fontSize: 17,
+    fontWeight: "600",
+    letterSpacing: 0.1,
   },
   subText: {
+    fontFamily: Fonts?.sans,
     fontSize: 12,
+    opacity: 0.88,
     marginTop: 2,
-    fontWeight: "500",
   },
-  actionArrow: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  actionIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
 });
-

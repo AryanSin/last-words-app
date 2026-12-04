@@ -9,6 +9,7 @@ class EmailQueue {
     queue = [];
     jobStatusMap = new Map();
     maxHistory = 100;
+    maxQueueLength = 500;
     constructor(concurrency = 5) {
         this.concurrency = concurrency;
     }
@@ -17,7 +18,11 @@ class EmailQueue {
      * Resolves immediately with the unique job ID.
      */
     enqueueMail(options) {
+        if (this.queue.length >= this.maxQueueLength) {
+            throw new Error("Email test queue capacity reached; try again shortly.");
+        }
         const jobId = `mail-job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const ownerId = options.ownerId ?? "operator";
         const statusObj = {
             id: jobId,
             status: "queued",
@@ -30,7 +35,7 @@ class EmailQueue {
             if (oldestKey)
                 this.jobStatusMap.delete(oldestKey);
         }
-        this.jobStatusMap.set(jobId, statusObj);
+        this.jobStatusMap.set(jobId, { ownerId, dto: statusObj });
         loggers_1.logger.info(`[EmailQueue] Queued test email job ${jobId} for ${options.to}`);
         this.queue.push({
             job: async () => {
@@ -66,16 +71,29 @@ class EmailQueue {
         this.processNext();
         return jobId;
     }
-    getJobStatus(jobId) {
-        return this.jobStatusMap.get(jobId);
+    getJobStatus(jobId, requesterOwner) {
+        const entry = this.jobStatusMap.get(jobId);
+        if (!entry)
+            return undefined;
+        if (requesterOwner !== "operator" && entry.ownerId !== requesterOwner) {
+            return undefined;
+        }
+        return { ...entry.dto };
     }
-    getRecentJobs() {
-        return Array.from(this.jobStatusMap.values()).reverse();
+    getRecentJobs(requesterOwner) {
+        const all = Array.from(this.jobStatusMap.values()).reverse();
+        const filtered = requesterOwner === "operator"
+            ? all
+            : all.filter((entry) => entry.ownerId === requesterOwner);
+        return filtered.map((entry) => ({ ...entry.dto }));
     }
     /**
      * Synchronous job dispatch (waits for job completion before returning).
      */
     async add(job) {
+        if (this.queue.length >= this.maxQueueLength) {
+            throw new Error("Email test queue capacity reached; try again shortly.");
+        }
         return new Promise((resolve, reject) => {
             this.queue.push({
                 job,

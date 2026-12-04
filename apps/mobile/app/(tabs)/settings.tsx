@@ -17,17 +17,19 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { SecurityAuthModal } from "../../components/SecurityAuthModal";
 import { VaultGuideModal } from "../../components/VaultGuideModal";
+import { Fonts } from "../../constants/theme";
 import { useResponsive } from "../../hooks/useResponsive";
 import { useTheme } from "../../hooks/use-theme-color";
 import { api } from "../../services/apiClient";
 import { biometricService, BiometricStatus } from "../../services/biometricService";
 import { useAuthStore } from "../../store/useAuthStore";
+import { ThemePreference } from "../../store/useThemeStore";
 
-const PRESET_DAYS = [30, 60, 90, 180, 365];
+const PRESET_DAYS = [7, 30, 90, 180, 365];
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors, preference, setPreference, paperShadow } = useTheme();
   const { isWide } = useResponsive();
 
   const user = useAuthStore((s) => s.user);
@@ -234,9 +236,9 @@ export default function SettingsScreen() {
       >
         {/* Screen Header */}
         <View style={styles.headerContainer}>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Settings & Security</Text>
+          <Text style={[styles.headerTitle, { color: colors.text }]}>Safeguards</Text>
           <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-            Inactivity switch configuration, biometrics, and safety nets
+            Check-in cadence, verification controls, and appearance
           </Text>
         </View>
 
@@ -254,8 +256,14 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        {/* User Card */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {/* Verified Account Identity */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
           <View style={styles.userHeader}>
             <View
               style={[
@@ -269,34 +277,110 @@ export default function SettingsScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <View style={styles.userNameRow}>
-                <Text style={[styles.userName, { color: colors.text }]}>{user?.name || "User"}</Text>
+                <Text style={[styles.userName, { color: colors.text }]}>
+                  {user?.name || "Steward"}
+                </Text>
                 <View
                   style={[
                     styles.memberBadge,
-                    { backgroundColor: colors.pulseEmeraldSurface, borderColor: colors.pulseEmerald },
+                    { backgroundColor: colors.primarySurface, borderColor: colors.primaryBorder },
                   ]}
                 >
-                  <Text style={[styles.memberBadgeText, { color: colors.pulseEmerald }]}>ACTIVE</Text>
+                  <Text style={[styles.memberBadgeText, { color: colors.primary }]}>
+                    Verified
+                  </Text>
                 </View>
               </View>
               <Text style={[styles.userEmail, { color: colors.textMuted }]}>
-                {user?.email || user?.phoneNumber || "No contact info"}
+                {user?.email || user?.phoneNumber || "No verified contact email"}
               </Text>
             </View>
           </View>
         </View>
 
+        {/* Paper Appearance Preference */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
+          <Text style={[styles.cardSectionTitle, { color: colors.text }]}>
+            Stationery Appearance
+          </Text>
+          <Text style={[styles.cardDescription, { color: colors.textMuted }]}>
+            Choose warm daylight ivory paper, espresso study dark mode, or match your device setting.
+          </Text>
+          <View
+            style={[
+              styles.appearanceBar,
+              { backgroundColor: colors.surfaceRaised, borderColor: colors.borderSubtle },
+            ]}
+          >
+            {(
+              [
+                { key: "light", label: "Warm Ivory", icon: "sunny-outline" },
+                { key: "dark", label: "Evening Study", icon: "moon-outline" },
+                { key: "system", label: "System", icon: "contrast-outline" },
+              ] as { key: ThemePreference; label: string; icon: keyof typeof Ionicons.glyphMap }[]
+            ).map((opt) => {
+              const selected = preference === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[
+                    styles.appearanceOption,
+                    selected && {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      borderWidth: 1,
+                    },
+                  ]}
+                  onPress={() => setPreference(opt.key)}
+                  activeOpacity={0.75}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Switch theme to ${opt.label}`}
+                  accessibilityState={{ selected }}
+                >
+                  <Ionicons
+                    name={opt.icon}
+                    size={15}
+                    color={selected ? colors.primary : colors.textMuted}
+                  />
+                  <Text
+                    style={[
+                      styles.appearanceOptionText,
+                      { color: selected ? colors.text : colors.textMuted },
+                      selected && { fontWeight: "700" },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
         {/* Biometric Security Setting Card */}
         {biometricStatus && biometricStatus.hasHardware && (
-          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              paperShadow,
+            ]}
+          >
             <View style={styles.biometricRow}>
               <View style={styles.biometricLeft}>
                 <View
                   style={[
                     styles.biometricIconBox,
                     {
-                      backgroundColor: colors.pulseEmeraldSurface,
-                      borderColor: colors.pulseEmerald,
+                      backgroundColor: colors.primarySurface,
+                      borderColor: colors.primaryBorder,
                       borderWidth: 1,
                     },
                   ]}
@@ -307,8 +391,8 @@ export default function SettingsScreen() {
                         ? "scan-outline"
                         : "finger-print-outline"
                     }
-                    size={22}
-                    color={colors.pulseEmerald}
+                    size={20}
+                    color={colors.primary}
                   />
                 </View>
                 <View style={styles.biometricTextWrap}>
@@ -316,29 +400,36 @@ export default function SettingsScreen() {
                     {biometricStatus.biometricType} Pulse Check-In
                   </Text>
                   <Text style={[styles.cardDescription, { color: colors.textMuted, marginBottom: 0 }]}>
-                    Require biometric confirmation when tapping "Confirm Life Pulse"
+                    Require biometric confirmation when confirming your pulse
                   </Text>
                 </View>
               </View>
               <Switch
                 value={biometricsEnabled}
                 onValueChange={handleToggleBiometrics}
-                trackColor={{ false: colors.border, true: colors.pulseEmerald }}
-                thumbColor={Platform.OS === "android" ? "#FFFFFF" : undefined}
+                trackColor={{ false: colors.border, true: colors.primary }}
+                thumbColor="#FFFDF8"
                 accessibilityLabel={`${biometricStatus.biometricType} Pulse Check-In`}
               />
             </View>
           </View>
         )}
 
-        {/* Inactivity Threshold Configuration */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Text style={[styles.cardSectionTitle, { color: colors.text }]}>Default Inactivity Threshold</Text>
+        {/* Default Check-In Cadence Configuration */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
+          <Text style={[styles.cardSectionTitle, { color: colors.text }]}>
+            Default Check-In Cadence
+          </Text>
           <Text style={[styles.cardDescription, { color: colors.textMuted }]}>
-            Sets the default inactivity duration before automated message dispatch begins. Individual messages can override this timeframe. You will receive multiple advance warnings before any dispatch.
+            Sets the interval between quiet check-ins unless an individual letter specifies a custom rule. Multiple reminders always precede any release.
           </Text>
 
-          {/* Quick Presets */}
           <View style={styles.presetRow}>
             {PRESET_DAYS.map((preset) => {
               const isSelected = parseInt(days, 10) === preset;
@@ -348,26 +439,23 @@ export default function SettingsScreen() {
                   style={[
                     styles.presetChip,
                     {
-                      backgroundColor: isSelected ? colors.primary : colors.surfaceRaised,
+                      backgroundColor: isSelected ? colors.primarySurface : colors.surfaceRaised,
                       borderColor: isSelected ? colors.primary : colors.border,
                     },
                   ]}
                   onPress={() => handleSelectPreset(preset)}
-                  activeOpacity={0.7}
-                  hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                  activeOpacity={0.75}
                   accessible={true}
                   accessibilityRole="button"
-                  accessibilityLabel={`${preset} days inactivity threshold`}
+                  accessibilityLabel={`${preset} days cadence`}
                   accessibilityState={{ selected: isSelected }}
                 >
                   <Text
                     style={[
                       styles.presetText,
                       {
-                        color: isSelected
-                          ? (isDark ? "#080C14" : "#FFFFFF")
-                          : colors.textMuted,
-                        fontWeight: isSelected ? "800" : "600",
+                        color: isSelected ? colors.primary : colors.textMuted,
+                        fontWeight: isSelected ? "700" : "600",
                       },
                     ]}
                   >
@@ -378,7 +466,6 @@ export default function SettingsScreen() {
             })}
           </View>
 
-          {/* Custom Input */}
           <View style={styles.inputRow}>
             <TextInput
               style={[
@@ -395,9 +482,9 @@ export default function SettingsScreen() {
               maxLength={4}
               returnKeyType="done"
               onSubmitEditing={handleSaveTrigger}
-              placeholder="e.g. 365"
+              placeholder="e.g. 30"
               placeholderTextColor={colors.textSubtle}
-              accessibilityLabel="Inactivity threshold days"
+              accessibilityLabel="Check-in cadence days"
               aria-invalid={!!daysError}
             />
             <TouchableOpacity
@@ -408,21 +495,16 @@ export default function SettingsScreen() {
               ]}
               onPress={handleSaveTrigger}
               disabled={saving || !!daysError || !days.trim()}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Save inactivity threshold"
+              accessibilityLabel="Save check-in cadence"
               accessibilityState={{ disabled: saving || !!daysError || !days.trim(), busy: saving }}
             >
               {saving ? (
-                <ActivityIndicator color={isDark ? "#080C14" : "#FFFFFF"} size="small" />
+                <ActivityIndicator color={colors.onPrimary} size="small" />
               ) : (
-                <Text
-                  style={[
-                    styles.saveButtonText,
-                    { color: isDark ? "#080C14" : "#FFFFFF" },
-                  ]}
-                >
+                <Text style={[styles.saveButtonText, { color: colors.onPrimary }]}>
                   Save
                 </Text>
               )}
@@ -436,25 +518,33 @@ export default function SettingsScreen() {
           ) : null}
         </View>
 
-        {/* Pre-Dispatch Warning Timeline Card */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {/* Pre-Dispatch Grace & Reminder Schedule */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
           <View style={styles.sectionHeaderRow}>
-            <Ionicons name="notifications-outline" size={18} color={colors.warning} />
+            <Ionicons name="notifications-outline" size={18} color={colors.gold} />
             <Text style={[styles.cardSectionTitle, { color: colors.text, marginBottom: 0 }]}>
-              Pre-Dispatch Warning Timeline
+              Advance Notice & Grace Window
             </Text>
           </View>
           <Text style={[styles.cardDescription, { color: colors.textMuted, marginTop: 6 }]}>
-            To protect against accidental dispatches if you are traveling or offline, Last Words alerts you through multiple channels before sending any message:
+            Before any sealed letter is sent, Email reminders arrive at {user?.email || "your registered address"}:
           </Text>
 
           <View style={styles.timelineList}>
             <View style={styles.timelineItem}>
               <View style={[styles.timelineDot, { backgroundColor: colors.primary }]} />
               <View style={styles.timelineContent}>
-                <Text style={[styles.timelineTitle, { color: colors.text }]}>14 Days Remaining: Gentle Reminder</Text>
+                <Text style={[styles.timelineTitle, { color: colors.text }]}>
+                  14 Days Remaining · Gentle Reminder
+                </Text>
                 <Text style={[styles.timelineDesc, { color: colors.textMuted }]}>
-                  Email reminder prompting you to open the app or confirm life pulse.
+                  Quiet Email prompting a quick pulse confirmation.
                 </Text>
               </View>
             </View>
@@ -462,9 +552,11 @@ export default function SettingsScreen() {
             <View style={styles.timelineItem}>
               <View style={[styles.timelineDot, { backgroundColor: colors.warning }]} />
               <View style={styles.timelineContent}>
-                <Text style={[styles.timelineTitle, { color: colors.warning }]}>7 Days Remaining: Urgent Notice</Text>
+                <Text style={[styles.timelineTitle, { color: colors.warning }]}>
+                  7 Days Remaining · Follow-Up Notice
+                </Text>
                 <Text style={[styles.timelineDesc, { color: colors.textMuted }]}>
-                  High-priority warning email sent to your registered address.
+                  Second reminder in case you are traveling or offline.
                 </Text>
               </View>
             </View>
@@ -472,26 +564,29 @@ export default function SettingsScreen() {
             <View style={styles.timelineItem}>
               <View style={[styles.timelineDot, { backgroundColor: colors.danger }]} />
               <View style={styles.timelineContent}>
-                <Text style={[styles.timelineTitle, { color: colors.danger }]}>24 Hours Remaining: Final Grace Period</Text>
+                <Text style={[styles.timelineTitle, { color: colors.danger }]}>
+                  24 Hours Remaining · Final Grace Period
+                </Text>
                 <Text style={[styles.timelineDesc, { color: colors.textMuted }]}>
-                  Final critical notice. Any check-in immediately halts dispatch and resets the full countdown.
+                  Confirming pulse at any time immediately halts release.
                 </Text>
               </View>
             </View>
           </View>
         </View>
 
-        {/* Vault Guide & FAQ Card */}
+        {/* Stewardship Guide */}
         <TouchableOpacity
           style={[
             styles.guideCard,
             { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
           ]}
           onPress={() => setShowGuideModal(true)}
           activeOpacity={0.8}
           accessible={true}
           accessibilityRole="button"
-          accessibilityLabel="Open Vault Guide & FAQ"
+          accessibilityLabel="Open Stewardship Guide"
         >
           <View style={styles.guideCardLeft}>
             <View
@@ -504,44 +599,41 @@ export default function SettingsScreen() {
                 },
               ]}
             >
-              <Ionicons name="help-buoy-outline" size={20} color={colors.primary} />
+              <Ionicons name="book-outline" size={19} color={colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.guideTitle, { color: colors.text }]}>Vault Guide & FAQ</Text>
+              <Text style={[styles.guideTitle, { color: colors.text }]}>Stewardship Guide</Text>
               <Text style={[styles.guideSubtitle, { color: colors.textMuted }]}>
-                Confidentiality, safety nets, and recipient dispatch explained
+                Privacy guarantees, grace windows, and Email delivery
               </Text>
             </View>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          <Ionicons name="chevron-forward" size={18} color={colors.textSubtle} />
         </TouchableOpacity>
 
-        {/* Cryptographic Protection Badge */}
+        {/* Encryption Guarantee */}
         <View
           style={[
             styles.cryptoCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: isDark ? "rgba(56, 189, 248, 0.25)" : colors.primaryBorder,
-            },
+            { backgroundColor: colors.primarySurface, borderColor: colors.primaryBorder },
           ]}
         >
-          <Ionicons name="shield-checkmark" size={18} color={colors.primary} />
+          <Ionicons name="lock-closed-outline" size={18} color={colors.primary} />
           <View style={{ flex: 1 }}>
-            <Text style={[styles.cryptoTitle, { color: colors.text }]}>AES-256 GCM Protection</Text>
+            <Text style={[styles.cryptoTitle, { color: colors.text }]}>AES-256-GCM Sealed at Rest</Text>
             <Text style={[styles.cryptoSubtitle, { color: colors.textMuted }]}>
-              All stored messages are encrypted at rest with random IVs and verification tags.
+              Letters are encrypted with unique IVs and authentication tags until triggered.
             </Text>
           </View>
         </View>
 
-        {/* Logout Button */}
+        {/* Sign Out */}
         <TouchableOpacity
           style={[
             styles.logoutButton,
             {
               backgroundColor: colors.dangerSurface,
-              borderColor: colors.danger,
+              borderColor: colors.dangerBorder,
             },
             loggingOut && styles.buttonDisabled,
           ]}
@@ -558,7 +650,7 @@ export default function SettingsScreen() {
           ) : (
             <>
               <Ionicons name="log-out-outline" size={20} color={colors.danger} />
-              <Text style={[styles.logoutButtonText, { color: colors.danger }]}>Sign Out of Last Words</Text>
+              <Text style={[styles.logoutButtonText, { color: colors.danger }]}>Sign Out</Text>
             </>
           )}
         </TouchableOpacity>
@@ -621,17 +713,19 @@ const styles = StyleSheet.create({
     paddingBottom: 110,
   },
   headerContainer: {
-    marginBottom: 20,
+    marginBottom: 18,
   },
   headerTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    letterSpacing: -0.3,
+    fontFamily: Fonts?.serif,
+    fontSize: 27,
+    fontWeight: "600",
+    lineHeight: 32,
   },
   headerSubtitle: {
-    fontSize: 12,
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
     marginTop: 2,
-    lineHeight: 16,
+    lineHeight: 19,
   },
   statusBanner: {
     borderWidth: 1,
@@ -640,14 +734,37 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   statusBannerText: {
-    fontSize: 13,
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
     fontWeight: "600",
   },
   card: {
     borderRadius: 18,
     padding: 18,
     marginBottom: 16,
-    borderWidth: 1.2,
+    borderWidth: 1,
+  },
+  appearanceBar: {
+    flexDirection: "row",
+    padding: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 4,
+  },
+  appearanceOption: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 6,
+  },
+  appearanceOptionText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
+    fontWeight: "500",
   },
   userHeader: {
     flexDirection: "row",
@@ -658,13 +775,14 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
   },
   avatarText: {
+    fontFamily: Fonts?.serif,
     fontSize: 22,
-    fontWeight: "800",
+    fontWeight: "600",
   },
   userNameRow: {
     flexDirection: "row",
@@ -672,21 +790,23 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   userName: {
-    fontSize: 18,
-    fontWeight: "700",
+    fontFamily: Fonts?.serif,
+    fontSize: 19,
+    fontWeight: "600",
   },
   memberBadge: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: 999,
     borderWidth: 1,
   },
   memberBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.5,
+    fontFamily: Fonts?.sans,
+    fontSize: 11,
+    fontWeight: "600",
   },
   userEmail: {
+    fontFamily: Fonts?.sans,
     fontSize: 13,
     marginTop: 2,
   },
@@ -703,8 +823,8 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   biometricIconBox: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
@@ -713,32 +833,35 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   cardSectionTitle: {
-    fontSize: 15,
-    fontWeight: "700",
+    fontFamily: Fonts?.serif,
+    fontSize: 17,
+    fontWeight: "600",
     marginBottom: 4,
   },
   cardDescription: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontFamily: Fonts?.sans,
+    fontSize: 13,
+    lineHeight: 19,
     marginBottom: 14,
   },
   presetRow: {
     flexDirection: "row",
     gap: 8,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   presetChip: {
     flex: 1,
     minHeight: 44,
     justifyContent: "center",
-    paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: "center",
     borderWidth: 1,
   },
   presetText: {
+    fontFamily: Fonts?.sans,
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   inputRow: {
     flexDirection: "row",
@@ -748,13 +871,14 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderRadius: 12,
+    minHeight: 48,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    fontFamily: Fonts?.sans,
     fontSize: 15,
   },
   saveButton: {
-    minHeight: 44,
-    minWidth: 72,
+    minHeight: 48,
+    minWidth: 80,
     paddingHorizontal: 20,
     borderRadius: 12,
     justifyContent: "center",
@@ -764,9 +888,9 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   saveButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
+    fontWeight: "600",
   },
   inlineErrorRow: {
     flexDirection: "row",
@@ -775,14 +899,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   inlineErrorText: {
-    fontSize: 12,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
     fontWeight: "500",
   },
   cryptoCard: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    padding: 14,
+    padding: 16,
     borderRadius: 16,
     borderWidth: 1,
     marginBottom: 16,
@@ -806,36 +931,40 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    marginTop: 5,
+    marginTop: 6,
   },
   timelineContent: {
     flex: 1,
   },
   timelineTitle: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    fontWeight: "600",
   },
   timelineDesc: {
-    fontSize: 12,
-    lineHeight: 16,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
+    lineHeight: 18,
     marginTop: 2,
   },
   cryptoTitle: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    fontWeight: "600",
   },
   cryptoSubtitle: {
-    fontSize: 12,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
     marginTop: 2,
-    lineHeight: 16,
+    lineHeight: 18,
   },
   guideCard: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     padding: 16,
-    borderRadius: 16,
-    borderWidth: 1.2,
+    borderRadius: 18,
+    borderWidth: 1,
     marginBottom: 16,
   },
   guideCardLeft: {
@@ -846,33 +975,35 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   guideIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
   guideTitle: {
-    fontSize: 14,
-    fontWeight: "700",
+    fontFamily: Fonts?.serif,
+    fontSize: 16.5,
+    fontWeight: "600",
   },
   guideSubtitle: {
-    fontSize: 12,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
     marginTop: 2,
   },
   logoutButton: {
     flexDirection: "row",
     borderWidth: 1,
     borderRadius: 16,
-    minHeight: 48,
-    paddingVertical: 14,
+    minHeight: 52,
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    marginTop: 6,
+    marginTop: 4,
   },
   logoutButtonText: {
+    fontFamily: Fonts?.sans,
     fontSize: 15,
-    fontWeight: "700",
+    fontWeight: "600",
   },
 });

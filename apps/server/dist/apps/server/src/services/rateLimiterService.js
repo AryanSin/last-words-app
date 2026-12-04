@@ -3,18 +3,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkRateLimit = void 0;
+exports.checkRateLimit = exports.resetInMemoryRateLimiter = void 0;
 const redis_1 = __importDefault(require("../config/redis"));
 const loggers_1 = require("../utils/loggers");
-/**
- * Lua script for atomic sliding window rate limiting.
- *
- * KEYS[1]: rate limit key, e.g. "rate_limit:ip:127.0.0.1"
- * ARGV[1]: current timestamp in milliseconds (now)
- * ARGV[2]: window size in milliseconds
- * ARGV[3]: max allowed requests in window
- * ARGV[4]: unique member identifier
- */
 const SLIDING_WINDOW_LUA = `
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
@@ -24,16 +15,11 @@ local memberId = ARGV[4]
 
 local clearBefore = now - window
 
--- 1. Remove expired timestamps outside the sliding window
 redis.call('ZREMRANGEBYSCORE', key, '-inf', clearBefore)
-
--- 2. Count requests currently in the active window
 local currentRequests = redis.call('ZCARD', key)
 
 if currentRequests < limit then
-    -- Add current request timestamp
     redis.call('ZADD', key, now, memberId)
-    -- Set TTL to ensure key cleans up automatically if idle
     redis.call('PEXPIRE', key, window)
     
     local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
@@ -53,6 +39,45 @@ else
     return { 0, 0, oldestTimestamp }
 end
 `;
+const MAX_MEMORY_KEYS = 10000;
+const inMemoryBuckets = new Map();
+const checkInMemoryRateLimit = (key, limit, windowMs, now) => {
+    const clearBefore = now - windowMs;
+    const existing = inMemoryBuckets.get(key) || [];
+    const active = existing.filter((ts) => ts > clearBefore);
+    if (inMemoryBuckets.size >= MAX_MEMORY_KEYS && !inMemoryBuckets.has(key)) {
+        const oldestKey = inMemoryBuckets.keys().next().value;
+        if (oldestKey)
+            inMemoryBuckets.delete(oldestKey);
+    }
+    if (active.length < limit) {
+        active.push(now);
+        inMemoryBuckets.set(key, active);
+        const oldestTs = active[0] ?? now;
+        const resetTs = oldestTs + windowMs;
+        return {
+            allowed: true,
+            remaining: limit - active.length,
+            totalLimit: limit,
+            resetTimeInSeconds: Math.ceil(resetTs / 1000),
+            retryAfterInSeconds: Math.max(0, Math.ceil((resetTs - now) / 1000)),
+        };
+    }
+    inMemoryBuckets.set(key, active);
+    const oldestTs = active[0] ?? now;
+    const resetTs = oldestTs + windowMs;
+    return {
+        allowed: false,
+        remaining: 0,
+        totalLimit: limit,
+        resetTimeInSeconds: Math.ceil(resetTs / 1000),
+        retryAfterInSeconds: Math.max(0, Math.ceil((resetTs - now) / 1000)),
+    };
+};
+const resetInMemoryRateLimiter = () => {
+    inMemoryBuckets.clear();
+};
+exports.resetInMemoryRateLimiter = resetInMemoryRateLimiter;
 const checkRateLimit = async (key, limit, windowMs) => {
     const now = Date.now();
     const uniqueMember = `${now}-${Math.random().toString(36).substring(2, 9)}`;
@@ -74,14 +99,8 @@ const checkRateLimit = async (key, limit, windowMs) => {
         };
     }
     catch (error) {
-        loggers_1.logger.error("Rate limiter Redis error, failing open to prevent outage:", error);
-        return {
-            allowed: true,
-            remaining: limit - 1,
-            totalLimit: limit,
-            resetTimeInSeconds: Math.ceil((now + windowMs) / 1000),
-            retryAfterInSeconds: 0,
-        };
+        loggers_1.logger.error("Rate limiter Redis error, enforcing in-memory sliding-window fallback:", error);
+        return checkInMemoryRateLimit(key, limit, windowMs, now);
     }
 };
 exports.checkRateLimit = checkRateLimit;

@@ -30,6 +30,19 @@ export interface AuthTokens {
 export type AuthUserPayload = Pick<User, "id"> &
   Partial<Pick<User, "email" | "phoneNumber" | "name">>;
 
+export const hashToken = (token: string): string =>
+  crypto.createHash("sha256").update(token, "utf8").digest("hex");
+
+// Atomically consume a refresh token record and remove its hash from the user's set
+const ATOMIC_CONSUME_REFRESH_LUA = `
+local val = redis.call('GET', KEYS[1])
+if not val then
+  return nil
+end
+redis.call('DEL', KEYS[1])
+return val
+`;
+
 export const isMobilePlatform = (platform?: string): boolean => {
   if (!platform) return false;
   const p = platform.toLowerCase();
@@ -62,6 +75,7 @@ export const generateTokens = async (
   const isMobile = isMobilePlatform(platform);
   const accessToken = generateAccessToken(user, platform);
   const refreshToken = crypto.randomBytes(40).toString("hex");
+  const tokenHash = hashToken(refreshToken);
 
   const refreshTokenExpirySeconds = isMobile
     ? MOBILE_REFRESH_TOKEN_EXPIRY_SECONDS
@@ -70,7 +84,8 @@ export const generateTokens = async (
     ? MOBILE_ACCESS_TOKEN_EXPIRY_SECONDS
     : WEB_ACCESS_TOKEN_EXPIRY_SECONDS;
 
-  const redisKey = `refresh_token:${refreshToken}`;
+  const redisKey = `refresh_token:${tokenHash}`;
+  const userTokensKey = `user_refresh_tokens:${user.id}`;
   const payload = JSON.stringify({
     id: user.id,
     email: user.email,
@@ -81,7 +96,8 @@ export const generateTokens = async (
   });
 
   await redis.set(redisKey, payload, "EX", refreshTokenExpirySeconds);
-  await redis.sadd(`user_refresh_tokens:${user.id}`, refreshToken);
+  await redis.sadd(userTokensKey, tokenHash);
+  await redis.expire(userTokensKey, refreshTokenExpirySeconds);
 
   return {
     accessToken,
@@ -92,10 +108,13 @@ export const generateTokens = async (
 
 export const rotateRefreshToken = async (
   oldRefreshToken: string,
-  requestedPlatform?: string,
+  _requestedPlatform?: string,
 ): Promise<AuthTokens & { user: { id: number; email?: string; phoneNumber?: string } }> => {
-  const redisKey = `refresh_token:${oldRefreshToken}`;
-  const data = await redis.get(redisKey);
+  const oldHash = hashToken(oldRefreshToken);
+  const redisKey = `refresh_token:${oldHash}`;
+
+  // Atomically get and delete the refresh token so concurrent callers cannot replay it
+  const data = (await redis.eval(ATOMIC_CONSUME_REFRESH_LUA, 1, redisKey)) as string | null;
 
   if (!data) {
     throw new AppError("Invalid, revoked, or expired refresh token", 401);
@@ -108,13 +127,12 @@ export const rotateRefreshToken = async (
     platform?: string;
   };
 
-  const platform = requestedPlatform || tokenData.platform || "web";
+  await redis.srem(`user_refresh_tokens:${tokenData.id}`, oldHash);
 
-  // Revoke the old refresh token (atomic rotation)
-  await redis.del(redisKey);
-  await redis.srem(`user_refresh_tokens:${tokenData.id}`, oldRefreshToken);
+  // Preserve original issued platform so clients cannot extend web sessions via X-Client-Platform
+  const platform = tokenData.platform || "web";
 
-  // Generate a fresh token pair with sliding window for platform
+  // Generate a fresh token pair with sliding window for original platform
   const newTokens = await generateTokens(tokenData, platform);
 
   return {
@@ -126,13 +144,13 @@ export const rotateRefreshToken = async (
 export const revokeRefreshToken = async (
   refreshToken: string,
 ): Promise<void> => {
-  const redisKey = `refresh_token:${refreshToken}`;
-  const data = await redis.get(redisKey);
+  const tokenHash = hashToken(refreshToken);
+  const redisKey = `refresh_token:${tokenHash}`;
+  const data = (await redis.eval(ATOMIC_CONSUME_REFRESH_LUA, 1, redisKey)) as string | null;
 
   if (data) {
     const user = JSON.parse(data) as { id: number };
-    await redis.del(redisKey);
-    await redis.srem(`user_refresh_tokens:${user.id}`, refreshToken);
+    await redis.srem(`user_refresh_tokens:${user.id}`, tokenHash);
   }
 };
 
@@ -140,11 +158,13 @@ export const revokeAllUserRefreshTokens = async (
   userId: number,
 ): Promise<void> => {
   const userTokensKey = `user_refresh_tokens:${userId}`;
-  const tokens = await redis.smembers(userTokensKey);
+  const tokenHashes = await redis.smembers(userTokensKey);
 
-  if (tokens.length > 0) {
-    const keysToDelete = tokens.map((token) => `refresh_token:${token}`);
+  if (tokenHashes.length > 0) {
+    const keysToDelete = tokenHashes.map((hash) => `refresh_token:${hash}`);
     await redis.del(...keysToDelete, userTokensKey);
+  } else {
+    await redis.del(userTokensKey);
   }
 };
 

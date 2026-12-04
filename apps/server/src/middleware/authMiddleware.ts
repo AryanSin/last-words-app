@@ -7,12 +7,14 @@ import redis from "../config/redis";
 import TokenPayload from "../interfaces/webTokenInterface";
 import userServices from "../services/userServices";
 import AppError from "../utils/AppError";
+import { hashToken } from "../utils/authUtility";
 
 declare global {
   namespace Express {
     interface Request {
       userId?: number;
       user?: Omit<User, "password">;
+      isOperator?: boolean;
     }
   }
 }
@@ -33,6 +35,19 @@ export const validateRegisterInput = async (
   next();
 };
 
+const checkTokenRevokedFailClosed = async (token: string): Promise<void> => {
+  let isRevoked: string | null = null;
+  try {
+    isRevoked = await redis.get(`revoked_token:${hashToken(token)}`);
+  } catch {
+    throw new AppError("Authentication verification service temporarily unavailable", 503);
+  }
+
+  if (isRevoked) {
+    throw new AppError("Access token has been revoked. Please sign in again.", 401);
+  }
+};
+
 export const authenticateToken = async (
   req: Request,
   res: Response,
@@ -48,11 +63,7 @@ export const authenticateToken = async (
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as TokenPayload;
 
-    // Check if token was explicitly revoked on logout
-    const isRevoked = await redis.get(`revoked_token:${token}`).catch(() => null);
-    if (isRevoked) {
-      throw new AppError("Access token has been revoked. Please sign in again.", 401);
-    }
+    await checkTokenRevokedFailClosed(token);
 
     const user = await userServices.getUserById(Number(decoded.id));
 
@@ -95,11 +106,7 @@ export const optionalAuthenticateToken = async (
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as TokenPayload;
 
-    // Check if token was explicitly revoked on logout
-    const isRevoked = await redis.get(`revoked_token:${token}`).catch(() => null);
-    if (isRevoked) {
-      throw new AppError("Access token has been revoked. Please sign in again.", 401);
-    }
+    await checkTokenRevokedFailClosed(token);
 
     const user = await userServices.getUserById(Number(decoded.id));
 
@@ -109,9 +116,10 @@ export const optionalAuthenticateToken = async (
     }
 
     next();
-  } catch {
-    // In optional mode, proceed even if token is missing or expired
+  } catch (err: any) {
+    if (err instanceof AppError && err.statusCode === 503) {
+      return next(err);
+    }
     next();
   }
 };
-

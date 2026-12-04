@@ -8,6 +8,7 @@ const client_1 = require("@prisma/client");
 const prisma_1 = __importDefault(require("../config/prisma"));
 const emailService_1 = require("../integrations/emailService");
 const loggers_1 = require("../utils/loggers");
+const redisLock_1 = require("../utils/redisLock");
 const MS_PER_HOUR = 1000 * 60 * 60;
 const MS_PER_DAY = MS_PER_HOUR * 24;
 const evaluateUserReminder = (params) => {
@@ -60,18 +61,23 @@ exports.evaluateUserReminder = evaluateUserReminder;
  * and periodic check-in reminder emails to users inactive for 5+ days.
  */
 const runPushReminderService = async () => {
-    const startDate = new Date();
-    let cronJobExecution = {
-        startedAt: startDate,
-        jobName: "pushReminderService",
-        status: "RUNNING",
-    };
     const summary = {
         totalUsersChecked: 0,
         notificationsSent: 0,
         notificationsFailed: 0,
         inactivityWarningsCount: 0,
         heartbeatRemindersCount: 0,
+    };
+    const lockToken = await (0, redisLock_1.acquireLock)("run-push-reminder", 120000);
+    if (!lockToken) {
+        (0, loggers_1.messageJobLogger)("[PushReminderService] Another push reminder run is already active; skipping.");
+        return summary;
+    }
+    const startDate = new Date();
+    let cronJobExecution = {
+        startedAt: startDate,
+        jobName: "pushReminderService",
+        status: "RUNNING",
     };
     try {
         const usersToCheck = await prisma_1.default.user.findMany({
@@ -171,6 +177,9 @@ const runPushReminderService = async () => {
             completedAt: new Date(),
             status: `FAILED: ${String(err?.message || err).slice(0, 200)}`,
         };
+    }
+    finally {
+        await (0, redisLock_1.releaseLock)("run-push-reminder", lockToken);
     }
     await prisma_1.default.jobExecution.create({
         data: cronJobExecution,

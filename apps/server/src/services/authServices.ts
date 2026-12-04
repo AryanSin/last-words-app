@@ -1,6 +1,7 @@
 import { AuthProvider, Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 import { GoogleUserInfo } from "../integrations/googleAuthService";
+import AppError from "../utils/AppError";
 
 const authServices = {
   createUser: async (
@@ -12,6 +13,10 @@ const authServices = {
   },
 
   findOrCreateGoogleUser: async (googleUser: GoogleUserInfo) => {
+    if (!googleUser.emailVerified) {
+      throw new AppError("Google account email must be verified", 401);
+    }
+
     let user = await prisma.user.findUnique({
       where: { googleId: googleUser.googleId },
     });
@@ -34,7 +39,15 @@ const authServices = {
     });
 
     if (user) {
+      // Prevent pre-hijacking via unverified email bound to a non-Google account
       const existingProviders = user.authProviders || [];
+      if (!user.isEmailVerified && !existingProviders.includes(AuthProvider.GOOGLE)) {
+        throw new AppError(
+          "An unverified account with this email already exists. Please sign in with your original method and verify your email first.",
+          409,
+        );
+      }
+
       const updatedProviders = existingProviders.includes(AuthProvider.GOOGLE)
         ? existingProviders
         : [...existingProviders, AuthProvider.GOOGLE];
@@ -72,6 +85,15 @@ const authServices = {
     });
 
     if (user) {
+      const existingProviders = user.authProviders || [];
+      // Prevent pre-hijacking via unverified phoneNumber bound on another user's /users/me profile
+      if (!user.isPhoneVerified && !existingProviders.includes(AuthProvider.WHATSAPP)) {
+        throw new AppError(
+          "An unverified account with this phone number already exists. Please verify your phone from your existing session first.",
+          409,
+        );
+      }
+
       user = await prisma.user.update({
         where: { id: user.id },
         data: {

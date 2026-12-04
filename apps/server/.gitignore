@@ -1,5 +1,15 @@
-node_modules
-# Keep environment variables out of version control
+node_modules/
+dist/
+logs/
+*.log
+*.txt
+!openapi.yaml
+
+# Keep environment variables and keys out of version control
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 
 /src/generated/prisma

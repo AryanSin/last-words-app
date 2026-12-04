@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import {
   deletePushTokenType,
   registerPushTokenType,
@@ -11,11 +12,29 @@ import { NextFunction, Request, Response } from "express";
 import { toMessageResponseDtoWithMessageStatus } from "../dto/messageDto";
 import { toUserResponseDtoMinimal } from "../dto/userDto";
 import pushNotificationService from "../services/pushNotificationService";
+import { cancelUserQueuedDeliveryJobs } from "../services/messageTriggerService";
 import userServices from "../services/userServices";
 import AppError from "../utils/AppError";
+import { revokeAllUserRefreshTokens } from "../utils/authUtility";
 import { userLogger } from "../utils/loggers";
 import { getPagination } from "../utils/pagination";
 import successResponse from "../utils/successResponse";
+
+const ALLOWED_USER_SORT_FIELDS = new Set(["id", "createdAt", "updatedAt", "name"]);
+const ALLOWED_SORT_DIRECTIONS = new Set(["asc", "desc"]);
+
+const parseAuthorizedUserId = (req: Request): number => {
+  const rawId = req.params.id;
+  if (typeof rawId !== "string" || !/^\d+$/.test(rawId)) {
+    throw new AppError("Invalid user ID parameter", 400);
+  }
+  const targetId = Number(rawId);
+  const requesterId = Number(req.user?.id);
+  if (!Number.isInteger(requesterId) || targetId !== requesterId) {
+    throw new AppError("Forbidden: cannot access or modify another user's resources", 403);
+  }
+  return targetId;
+};
 
 export const getCurrentUser = async (
   req: Request,
@@ -49,24 +68,32 @@ export const updateCurrentUser = async (
 ) => {
   const id = Number(req.user?.id);
   const data = req.parsedData as updateUserProfileType;
+  const currentUser = await userServices.getUserById(id);
+  if (!currentUser) {
+    throw new AppError("User not found", 404);
+  }
 
-  // If email is changing, verify it's not taken
-  if (data.email) {
+  const updatePayload: Prisma.UserUpdateInput = { ...data };
+
+  // If email is changing, verify it's not taken and reset verification flag
+  if (data.email && data.email !== currentUser.email) {
     const existing = await userServices.getUserByEmail(data.email);
     if (existing && existing.id !== id) {
       throw new AppError("Email already in use by another account", 409);
     }
+    updatePayload.isEmailVerified = false;
   }
 
-  // If phone is changing, verify it's not taken
-  if (data.phoneNumber) {
+  // If phone is changing, verify it's not taken and reset verification flag
+  if (data.phoneNumber && data.phoneNumber !== currentUser.phoneNumber) {
     const existing = await userServices.getUserByPhone(data.phoneNumber);
     if (existing && existing.id !== id) {
       throw new AppError("Phone number already in use by another account", 409);
     }
+    updatePayload.isPhoneVerified = false;
   }
 
-  const updatedUser = await userServices.updateUserById(id, data);
+  const updatedUser = await userServices.updateUserById(id, updatePayload);
 
   return successResponse(res, toUserResponseDtoMinimal(updatedUser), 200);
 };
@@ -82,6 +109,7 @@ export const checkInCurrentUser = async (
     authMethod?: string;
   };
   const updatedUser = await userServices.touchLastLogin(id);
+  await cancelUserQueuedDeliveryJobs(id).catch(() => {});
 
   if (biometricVerified) {
     userLogger(`User ${id} checked in with verified biometric authentication`);
@@ -188,27 +216,39 @@ export const getAllUsers = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const {
-    name,
-    email,
-    sort = "createdAt,desc",
-  } = req.query as {
-    name?: string;
-    email?: string;
-    sort?: string;
-  };
+  const { name, email, sort } = req.query;
+
+  let sortField = "createdAt";
+  let sortDirection: "asc" | "desc" = "desc";
+
+  if (sort !== undefined) {
+    if (typeof sort !== "string") {
+      throw new AppError("Invalid sort query parameter", 400);
+    }
+    const parts = sort.split(",");
+    if (
+      parts.length > 2 ||
+      !ALLOWED_USER_SORT_FIELDS.has(parts[0]) ||
+      (parts[1] !== undefined && !ALLOWED_SORT_DIRECTIONS.has(parts[1]))
+    ) {
+      throw new AppError("Invalid sort field or direction", 400);
+    }
+    sortField = parts[0];
+    sortDirection = (parts[1] as "asc" | "desc") || "desc";
+  }
 
   const users = await userServices.getUsers({
     where: {
-      name: name
-        ? {
-            contains: String(name),
-            mode: "insensitive",
-          }
-        : undefined,
+      name:
+        typeof name === "string" && name.length > 0
+          ? {
+              contains: name,
+              mode: "insensitive",
+            }
+          : undefined,
       email: typeof email === "string" ? email : undefined,
     },
-    orderBy: Object.fromEntries([sort.split(",")]),
+    orderBy: { [sortField]: sortDirection },
     ...getPagination(req),
   });
   return successResponse(res, users.map(toUserResponseDtoMinimal), 200);
@@ -219,7 +259,7 @@ export const getUserById = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const id = Number(req.params.id);
+  const id = parseAuthorizedUserId(req);
   const user = await userServices.getUserById(id);
 
   if (!user) throw new AppError("User not found!", 404);
@@ -232,8 +272,9 @@ export const deleteUserById = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const id = Number(req.params.id);
+  const id = parseAuthorizedUserId(req);
 
+  await revokeAllUserRefreshTokens(id).catch(() => {});
   await userServices.deleteUserById(id);
 
   return res.status(204).send();
@@ -244,7 +285,7 @@ export const getMessagesByUserId = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const id = Number(req.params.id);
+  const id = parseAuthorizedUserId(req);
 
   const messages = await userServices.getMessagesByUserId(id, {
     orderBy: {
@@ -274,7 +315,7 @@ export const updateUserDefaultTrigger = async (
   next: NextFunction,
 ) => {
   const data = req.parsedData as userDefaultTriggerUpdateType;
-  const id = Number(req.params.id);
+  const id = parseAuthorizedUserId(req);
   const user = await userServices.updateUserById(id, data);
 
   return successResponse(res, toUserResponseDtoMinimal(user), 200);

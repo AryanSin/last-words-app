@@ -15,16 +15,22 @@ import { toUserResponseDtoMinimal } from "../dto/userDto";
 import googleAuthService from "../integrations/googleAuthService";
 import { whatsappService } from "../integrations/whatsappService";
 import authServices from "../services/authServices";
+import { cancelUserQueuedDeliveryJobs } from "../services/messageTriggerService";
 import otpService from "../services/otpService";
 import userServices from "../services/userServices";
 import AppError from "../utils/AppError";
 import { authLogger } from "../utils/loggers";
 import {
   generateTokens,
+  hashToken,
   revokeRefreshToken,
   rotateRefreshToken,
 } from "../utils/authUtility";
 import successResponse from "../utils/successResponse";
+
+// Valid bcrypt hash used for dummy constant-time password comparison on missing/OAuth accounts
+const DUMMY_BCRYPT_HASH =
+  "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
 export const getClientPlatform = (req: Request): string => {
   const headerPlatform = req.headers["x-client-platform"] as string | undefined;
@@ -48,7 +54,7 @@ export const createUser = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const { name, email, password } = req.body as registerUserType;
+  const { name, email, password } = (req.parsedData || req.body) as registerUserType;
 
   const existingUser = await userServices.getUserByEmail(email);
   if (existingUser) {
@@ -89,6 +95,7 @@ export const handleLogin = async (
   const user = await userServices.getUserByEmail(email);
 
   if (!user || !user.password) {
+    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
     throw new AppError("Invalid email or password", 401);
   }
 
@@ -215,17 +222,15 @@ export const handleLogout = async (
     await revokeRefreshToken(refreshToken);
   }
 
-  // Blacklist the active access token in Redis if provided
+  // Blacklist the active access token hash in Redis if provided (propagate Redis errors cleanly)
   const authHeader = req.headers["authorization"];
   const accessToken = authHeader && authHeader.split(" ")[1];
   if (accessToken) {
-    try {
-      const decoded = jwt.decode(accessToken) as any;
-      const ttl = decoded?.exp
-        ? Math.max(1, decoded.exp - Math.floor(Date.now() / 1000))
-        : 86400 * 30;
-      await redis.set(`revoked_token:${accessToken}`, "1", "EX", ttl);
-    } catch {}
+    const decoded = jwt.decode(accessToken) as any;
+    const ttl = decoded?.exp
+      ? Math.max(1, decoded.exp - Math.floor(Date.now() / 1000))
+      : 86400 * 30;
+    await redis.set(`revoked_token:${hashToken(accessToken)}`, "1", "EX", ttl);
   }
 
   return successResponse(
@@ -251,6 +256,7 @@ export const handleCheckIn = async (
   };
 
   const updatedUser = await userServices.touchLastLogin(userId);
+  await cancelUserQueuedDeliveryJobs(userId).catch(() => {});
 
   if (biometricVerified) {
     authLogger(`User ${userId} confirmed heartbeat via biometric authentication`);

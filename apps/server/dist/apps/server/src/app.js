@@ -5,15 +5,13 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 const cors_1 = __importDefault(require("cors"));
 const express_1 = __importDefault(require("express"));
-const messageSchemas_1 = require("@shared/schemas/messageSchemas");
-const messageController_1 = require("./controllers/messageController");
+const env_1 = require("./config/env");
 const swagger_1 = __importDefault(require("./docs/swagger"));
 const authMiddleware_1 = require("./middleware/authMiddleware");
 const errorMiddleware_1 = require("./middleware/errorMiddleware");
+const operatorAuthMiddleware_1 = require("./middleware/operatorAuthMiddleware");
 const globalRateLimiter_1 = __importDefault(require("./middleware/rateLimiter/globalRateLimiter"));
-const messageRateLimiter_1 = __importDefault(require("./middleware/rateLimiter/messageRateLimiter"));
 const requestBodyModificationMiddleWare_1 = require("./middleware/requestBodyModificationMiddleWare");
-const validate_1 = __importDefault(require("./middleware/validate"));
 const authRouter_1 = __importDefault(require("./routes/authRouter"));
 const jobRouter_1 = __importDefault(require("./routes/jobRouter"));
 const messageRouter_1 = __importDefault(require("./routes/messageRouter"));
@@ -22,13 +20,24 @@ const userRouter_1 = __importDefault(require("./routes/userRouter"));
 const catchAsync_1 = require("./utils/catchAsync");
 const logger_1 = require("./utils/logger");
 const app = (0, express_1.default)();
-app.use((0, cors_1.default)());
+// Trust first reverse proxy hop when computing req.ip for IP rate limiters
+app.set("trust proxy", 1);
+const allowedOrigins = env_1.CORS_ORIGIN.split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+app.use((0, cors_1.default)(allowedOrigins.length > 0
+    ? { origin: allowedOrigins }
+    : process.env.NODE_ENV === "production"
+        ? { origin: false }
+        : undefined));
 app.use(express_1.default.json());
 app.use(express_1.default.urlencoded({ extended: true }));
 app.use(logger_1.httpLogger);
 app.use(requestBodyModificationMiddleWare_1.addRequestTime);
 app.use(globalRateLimiter_1.default);
-app.use("/docs", swagger_1.default);
+if (process.env.NODE_ENV !== "production" || process.env.ENABLE_SWAGGER === "true") {
+    app.use("/docs", swagger_1.default);
+}
 app.get("/", (req, res) => {
     res.json({
         name: "Last Words API",
@@ -39,16 +48,8 @@ app.get("/", (req, res) => {
 app.get("/health", (req, res) => {
     res.json({ status: "healthy", uptime: process.uptime() });
 });
-app.use("/jobs", jobRouter_1.default);
+app.use("/jobs", operatorAuthMiddleware_1.requireJobSecret, jobRouter_1.default);
 app.use("/auth", authRouter_1.default);
-app.post([
-    "/messages/test",
-    "/messages/test/",
-    "/messages/test-send",
-    "/messages/test-send/",
-], messageRateLimiter_1.default, (0, catchAsync_1.catchAsync)(authMiddleware_1.optionalAuthenticateToken), (0, validate_1.default)(messageSchemas_1.testMessageSchema), (0, catchAsync_1.catchAsync)(messageController_1.testMessageDeliveryController));
-app.get(["/messages/test/queue", "/messages/test/queue/"], (0, catchAsync_1.catchAsync)(messageController_1.getRecentQueuedMailJobsController));
-app.get("/messages/test/queue/:jobId", (0, catchAsync_1.catchAsync)(messageController_1.getQueuedMailJobStatusController));
 app.use((0, catchAsync_1.catchAsync)(authMiddleware_1.authenticateToken));
 app.use("/metrics", metricRouter_1.default);
 app.use("/users", userRouter_1.default);

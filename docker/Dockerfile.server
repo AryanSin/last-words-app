@@ -13,14 +13,18 @@ COPY apps/server/package.json ./apps/server/
 # Install all workspace dependencies
 RUN pnpm install --frozen-lockfile
 
-# Copy source files
+# Copy source files (secrets/logs excluded via .dockerignore)
 COPY packages/shared ./packages/shared
 COPY apps/server ./apps/server
 
-# Generate Prisma Client
+# Generate Prisma Client and compile production JavaScript
 WORKDIR /app/apps/server
-RUN pnpm exec prisma generate
+RUN pnpm exec prisma generate && pnpm run build
+
+# Drop root privileges for runtime execution
+RUN chown -R node:node /app
+USER node
 
 EXPOSE 3000
 
-CMD ["pnpm", "dev"]
+CMD ["pnpm", "start"]

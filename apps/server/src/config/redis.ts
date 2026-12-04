@@ -7,19 +7,21 @@ function buildRedisOptions(): { connectionOptions: ConnectionOptions; redisClien
     try {
       const parsed = new URL(REDIS_URL);
       const isTls = parsed.protocol === "rediss:";
+      const isTestEnv = process.env.NODE_ENV === "test";
       const connectionOptions: ConnectionOptions = {
         host: parsed.hostname,
         port: parsed.port ? parseInt(parsed.port, 10) : 6379,
         username: parsed.username || undefined,
         password: parsed.password || undefined,
         maxRetriesPerRequest: null,
-        tls: isTls ? { rejectUnauthorized: false } : undefined,
+        tls: isTls ? { rejectUnauthorized: true } : undefined,
       };
 
       const redisClient = new Redis(REDIS_URL, {
-        maxRetriesPerRequest: 3,
-        lazyConnect: false,
-        tls: isTls ? { rejectUnauthorized: false } : undefined,
+        maxRetriesPerRequest: isTestEnv ? 0 : 3,
+        retryStrategy: isTestEnv ? () => null : undefined,
+        lazyConnect: isTestEnv,
+        tls: isTls ? { rejectUnauthorized: true } : undefined,
       });
 
       return { connectionOptions, redisClient };
@@ -28,6 +30,7 @@ function buildRedisOptions(): { connectionOptions: ConnectionOptions; redisClien
     }
   }
 
+  const isTestEnv = process.env.NODE_ENV === "test";
   const connectionOptions: ConnectionOptions = {
     host: REDIS_HOST,
     port: REDIS_PORT,
@@ -39,8 +42,9 @@ function buildRedisOptions(): { connectionOptions: ConnectionOptions; redisClien
     host: REDIS_HOST,
     port: REDIS_PORT,
     password: REDIS_PASSWORD || undefined,
-    maxRetriesPerRequest: 3,
-    lazyConnect: false,
+    maxRetriesPerRequest: isTestEnv ? 0 : 3,
+    retryStrategy: isTestEnv ? () => null : undefined,
+    lazyConnect: isTestEnv,
   });
 
   return { connectionOptions, redisClient };

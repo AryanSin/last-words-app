@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, setOnSessionExpired } from "../services/apiClient";
+import { biometricService } from "../services/biometricService";
 import { StoredUser, tokenStorage } from "../services/tokenStorage";
 
 function decodeJwtPayload(token: string): { exp?: number; [key: string]: any } | null {
@@ -87,6 +88,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const token = await tokenStorage.getAccessToken();
       if (!token) return;
+
+      // Require explicit biometric pulse verification when biometrics are enabled
+      const biometricsEnabled = await biometricService.isEnabled();
+      if (biometricsEnabled) {
+        return;
+      }
 
       // Keep token alive on mobile via background refresh
       await get().trySilentTokenRefresh();
@@ -246,14 +253,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    // 1. Immediately wipe local auth state and tokens so UI transitions instantly
+    // 1. Capture active tokens before wiping local storage so server revocation succeeds
+    const [accessToken, refreshToken] = await Promise.all([
+      tokenStorage.getAccessToken(),
+      tokenStorage.getRefreshToken(),
+    ]);
+
+    // 2. Immediately wipe local auth state and tokens so UI transitions instantly
     await tokenStorage.clearSession();
     set({ user: null, isAuthenticated: false, isLoading: false });
 
-    // 2. Dispatch background server revocation without blocking user
+    // 3. Dispatch server revocation with captured tokens without blocking UI
     (async () => {
       try {
-        await api.auth.logout().catch(() => {});
+        await api.auth.logout({ accessToken, refreshToken }).catch(() => {});
       } catch {}
     })();
   },

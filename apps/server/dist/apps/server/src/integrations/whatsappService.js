@@ -1,8 +1,25 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.whatsappService = exports.MetaCloudWhatsAppService = exports.TwilioWhatsAppService = exports.DevWhatsAppService = void 0;
+exports.whatsappService = exports.MetaCloudWhatsAppService = exports.TwilioWhatsAppService = exports.DevWhatsAppService = exports.DisabledWhatsAppService = void 0;
 const env_1 = require("../config/env");
 const loggers_1 = require("../utils/loggers");
+const TWILIO_ACCOUNT_SID_REGEX = /^AC[a-fA-F0-9]{32}$/;
+const META_PHONE_NUMBER_ID_REGEX = /^\d{5,30}$/;
+class DisabledWhatsAppService {
+    async sendOtp() {
+        return {
+            success: false,
+            error: "WhatsApp provider is not configured for this environment.",
+        };
+    }
+    async sendMessage() {
+        return {
+            success: false,
+            error: "WhatsApp provider is not configured for this environment.",
+        };
+    }
+}
+exports.DisabledWhatsAppService = DisabledWhatsAppService;
 class DevWhatsAppService {
     async sendOtp(phoneNumber, otp) {
         console.log(`[dev-whatsapp] OTP -> ${phoneNumber}: ${otp}`);
@@ -54,12 +71,19 @@ class TwilioWhatsAppService {
                 error: "Twilio credentials or sender number not configured in environment or request.",
             };
         }
+        if (!TWILIO_ACCOUNT_SID_REGEX.test(this.accountSid)) {
+            return {
+                success: false,
+                error: "Invalid Twilio Account SID format.",
+            };
+        }
         try {
             const formData = new URLSearchParams();
             formData.append("To", to);
             formData.append("From", from);
             formData.append("Body", body);
-            const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${this.accountSid}/Messages.json`, {
+            const encodedSid = encodeURIComponent(this.accountSid);
+            const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodedSid}/Messages.json`, {
                 method: "POST",
                 headers: {
                     Authorization: this.getAuthHeader(),
@@ -105,6 +129,12 @@ class MetaCloudWhatsAppService {
                 error: "Meta WhatsApp credentials not configured in environment or request.",
             };
         }
+        if (!META_PHONE_NUMBER_ID_REGEX.test(this.phoneNumberId)) {
+            return {
+                success: false,
+                error: "Invalid Meta Phone Number ID format.",
+            };
+        }
         try {
             const cleanPhone = to.replace(/\+/g, "").trim();
             const payload = {
@@ -113,7 +143,7 @@ class MetaCloudWhatsAppService {
                 type: "text",
                 text: { body },
             };
-            const response = await fetch(`https://graph.facebook.com/v20.0/${this.phoneNumberId}/messages`, {
+            const response = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(this.phoneNumberId)}/messages`, {
                 method: "POST",
                 headers: {
                     Authorization: `Bearer ${this.token}`,
@@ -138,13 +168,23 @@ class MetaCloudWhatsAppService {
 }
 exports.MetaCloudWhatsAppService = MetaCloudWhatsAppService;
 function createWhatsAppService() {
-    switch (env_1.WHATSAPP_PROVIDER) {
+    const provider = env_1.WHATSAPP_PROVIDER;
+    switch (provider) {
         case "twilio":
             return new TwilioWhatsAppService();
         case "meta":
             return new MetaCloudWhatsAppService();
         case "dev":
+            if (process.env.NODE_ENV === "production") {
+                loggers_1.logger.error("[WhatsApp] DevWhatsAppService is disallowed when NODE_ENV=production.");
+                return new DisabledWhatsAppService();
+            }
+            return new DevWhatsAppService();
         default:
+            if (process.env.NODE_ENV === "production") {
+                loggers_1.logger.error(`[WhatsApp] Unrecognized or missing WHATSAPP_PROVIDER in production.`);
+                return new DisabledWhatsAppService();
+            }
             return new DevWhatsAppService();
     }
 }

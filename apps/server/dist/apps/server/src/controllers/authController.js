@@ -12,12 +12,15 @@ const userDto_1 = require("../dto/userDto");
 const googleAuthService_1 = __importDefault(require("../integrations/googleAuthService"));
 const whatsappService_1 = require("../integrations/whatsappService");
 const authServices_1 = __importDefault(require("../services/authServices"));
+const messageTriggerService_1 = require("../services/messageTriggerService");
 const otpService_1 = __importDefault(require("../services/otpService"));
 const userServices_1 = __importDefault(require("../services/userServices"));
 const AppError_1 = __importDefault(require("../utils/AppError"));
 const loggers_1 = require("../utils/loggers");
 const authUtility_1 = require("../utils/authUtility");
 const successResponse_1 = __importDefault(require("../utils/successResponse"));
+// Valid bcrypt hash used for dummy constant-time password comparison on missing/OAuth accounts
+const DUMMY_BCRYPT_HASH = "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 const getClientPlatform = (req) => {
     const headerPlatform = req.headers["x-client-platform"];
     if (headerPlatform)
@@ -36,7 +39,7 @@ const getClientPlatform = (req) => {
 };
 exports.getClientPlatform = getClientPlatform;
 const createUser = async (req, res, next) => {
-    const { name, email, password } = req.body;
+    const { name, email, password } = (req.parsedData || req.body);
     const existingUser = await userServices_1.default.getUserByEmail(email);
     if (existingUser) {
         throw new AppError_1.default("Email already registered", 409);
@@ -62,6 +65,7 @@ const handleLogin = async (req, res, next) => {
     const { email, password } = req.parsedData;
     const user = await userServices_1.default.getUserByEmail(email);
     if (!user || !user.password) {
+        await bcrypt_1.default.compare(password, DUMMY_BCRYPT_HASH);
         throw new AppError_1.default("Invalid email or password", 401);
     }
     const passwordMatched = await bcrypt_1.default.compare(password, user.password);
@@ -130,18 +134,15 @@ const handleLogout = async (req, res, next) => {
     if (refreshToken) {
         await (0, authUtility_1.revokeRefreshToken)(refreshToken);
     }
-    // Blacklist the active access token in Redis if provided
+    // Blacklist the active access token hash in Redis if provided (propagate Redis errors cleanly)
     const authHeader = req.headers["authorization"];
     const accessToken = authHeader && authHeader.split(" ")[1];
     if (accessToken) {
-        try {
-            const decoded = jsonwebtoken_1.default.decode(accessToken);
-            const ttl = decoded?.exp
-                ? Math.max(1, decoded.exp - Math.floor(Date.now() / 1000))
-                : 86400 * 30;
-            await redis_1.default.set(`revoked_token:${accessToken}`, "1", "EX", ttl);
-        }
-        catch { }
+        const decoded = jsonwebtoken_1.default.decode(accessToken);
+        const ttl = decoded?.exp
+            ? Math.max(1, decoded.exp - Math.floor(Date.now() / 1000))
+            : 86400 * 30;
+        await redis_1.default.set(`revoked_token:${(0, authUtility_1.hashToken)(accessToken)}`, "1", "EX", ttl);
     }
     return (0, successResponse_1.default)(res, { message: "Logged out successfully. Tokens revoked." }, 200);
 };
@@ -153,6 +154,7 @@ const handleCheckIn = async (req, res, next) => {
     }
     const { biometricVerified, authMethod } = (req.body || {});
     const updatedUser = await userServices_1.default.touchLastLogin(userId);
+    await (0, messageTriggerService_1.cancelUserQueuedDeliveryJobs)(userId).catch(() => { });
     if (biometricVerified) {
         (0, loggers_1.authLogger)(`User ${userId} confirmed heartbeat via biometric authentication`);
     }

@@ -23,6 +23,25 @@ export interface IWhatsAppService {
   ): Promise<WhatsAppSendResult>;
 }
 
+const TWILIO_ACCOUNT_SID_REGEX = /^AC[a-fA-F0-9]{32}$/;
+const META_PHONE_NUMBER_ID_REGEX = /^\d{5,30}$/;
+
+export class DisabledWhatsAppService implements IWhatsAppService {
+  async sendOtp(): Promise<WhatsAppSendResult> {
+    return {
+      success: false,
+      error: "WhatsApp provider is not configured for this environment.",
+    };
+  }
+
+  async sendMessage(): Promise<WhatsAppSendResult> {
+    return {
+      success: false,
+      error: "WhatsApp provider is not configured for this environment.",
+    };
+  }
+}
+
 export class DevWhatsAppService implements IWhatsAppService {
   async sendOtp(phoneNumber: string, otp: string): Promise<WhatsAppSendResult> {
     console.log(`[dev-whatsapp] OTP -> ${phoneNumber}: ${otp}`);
@@ -106,14 +125,22 @@ export class TwilioWhatsAppService implements IWhatsAppService {
       };
     }
 
+    if (!TWILIO_ACCOUNT_SID_REGEX.test(this.accountSid)) {
+      return {
+        success: false,
+        error: "Invalid Twilio Account SID format.",
+      };
+    }
+
     try {
       const formData = new URLSearchParams();
       formData.append("To", to);
       formData.append("From", from);
       formData.append("Body", body);
 
+      const encodedSid = encodeURIComponent(this.accountSid);
       const response = await fetch(
-        `https://api.twilio.com/2010-04-01/Accounts/${this.accountSid}/Messages.json`,
+        `https://api.twilio.com/2010-04-01/Accounts/${encodedSid}/Messages.json`,
         {
           method: "POST",
           headers: {
@@ -175,6 +202,13 @@ export class MetaCloudWhatsAppService implements IWhatsAppService {
       };
     }
 
+    if (!META_PHONE_NUMBER_ID_REGEX.test(this.phoneNumberId)) {
+      return {
+        success: false,
+        error: "Invalid Meta Phone Number ID format.",
+      };
+    }
+
     try {
       const cleanPhone = to.replace(/\+/g, "").trim();
       const payload = {
@@ -185,7 +219,7 @@ export class MetaCloudWhatsAppService implements IWhatsAppService {
       };
 
       const response = await fetch(
-        `https://graph.facebook.com/v20.0/${this.phoneNumberId}/messages`,
+        `https://graph.facebook.com/v20.0/${encodeURIComponent(this.phoneNumberId)}/messages`,
         {
           method: "POST",
           headers: {
@@ -214,13 +248,23 @@ export class MetaCloudWhatsAppService implements IWhatsAppService {
 }
 
 function createWhatsAppService(): IWhatsAppService {
-  switch (WHATSAPP_PROVIDER) {
+  const provider = WHATSAPP_PROVIDER;
+  switch (provider) {
     case "twilio":
       return new TwilioWhatsAppService();
     case "meta":
       return new MetaCloudWhatsAppService();
     case "dev":
+      if (process.env.NODE_ENV === "production") {
+        logger.error("[WhatsApp] DevWhatsAppService is disallowed when NODE_ENV=production.");
+        return new DisabledWhatsAppService();
+      }
+      return new DevWhatsAppService();
     default:
+      if (process.env.NODE_ENV === "production") {
+        logger.error(`[WhatsApp] Unrecognized or missing WHATSAPP_PROVIDER in production.`);
+        return new DisabledWhatsAppService();
+      }
       return new DevWhatsAppService();
   }
 }

@@ -2,6 +2,7 @@ import { MessageStatus, Prisma } from "@prisma/client";
 import prisma from "../config/prisma";
 import { sendReminderEmail } from "../integrations/emailService";
 import { logger, messageJobLogger } from "../utils/loggers";
+import { acquireLock, releaseLock } from "../utils/redisLock";
 
 export interface PushReminderSummary {
   totalUsersChecked: number;
@@ -88,19 +89,27 @@ export const evaluateUserReminder = (params: {
  * and periodic check-in reminder emails to users inactive for 5+ days.
  */
 export const runPushReminderService = async (): Promise<PushReminderSummary> => {
-  const startDate = new Date();
-  let cronJobExecution: Prisma.JobExecutionCreateInput = {
-    startedAt: startDate,
-    jobName: "pushReminderService",
-    status: "RUNNING",
-  };
-
   const summary: PushReminderSummary = {
     totalUsersChecked: 0,
     notificationsSent: 0,
     notificationsFailed: 0,
     inactivityWarningsCount: 0,
     heartbeatRemindersCount: 0,
+  };
+
+  const lockToken = await acquireLock("run-push-reminder", 120000);
+  if (!lockToken) {
+    messageJobLogger(
+      "[PushReminderService] Another push reminder run is already active; skipping.",
+    );
+    return summary;
+  }
+
+  const startDate = new Date();
+  let cronJobExecution: Prisma.JobExecutionCreateInput = {
+    startedAt: startDate,
+    jobName: "pushReminderService",
+    status: "RUNNING",
   };
 
   try {
@@ -214,6 +223,8 @@ export const runPushReminderService = async (): Promise<PushReminderSummary> => 
       completedAt: new Date(),
       status: `FAILED: ${String(err?.message || err).slice(0, 200)}`,
     };
+  } finally {
+    await releaseLock("run-push-reminder", lockToken);
   }
 
   await prisma.jobExecution.create({

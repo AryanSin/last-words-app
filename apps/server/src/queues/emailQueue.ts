@@ -7,6 +7,8 @@ import { logger } from "../utils/loggers";
 
 type QueueJob<T> = () => Promise<T>;
 
+export type QueueJobOwner = number | "operator";
+
 export interface QueuedMailOptions {
   to: string;
   subject: string;
@@ -14,6 +16,7 @@ export interface QueuedMailOptions {
   senderName?: string | null;
   recipientName?: string | null;
   customOptions?: CustomEmailOptions;
+  ownerId?: QueueJobOwner;
 }
 
 export interface QueuedMailJobStatus {
@@ -29,6 +32,11 @@ export interface QueuedMailJobStatus {
   error?: string;
 }
 
+interface StoredQueueJobRecord {
+  ownerId: QueueJobOwner;
+  dto: QueuedMailJobStatus;
+}
+
 class EmailQueue {
   private concurrency: number;
   private running = 0;
@@ -38,8 +46,9 @@ class EmailQueue {
     reject: (reason?: any) => void;
   }[] = [];
 
-  private jobStatusMap = new Map<string, QueuedMailJobStatus>();
+  private jobStatusMap = new Map<string, StoredQueueJobRecord>();
   private readonly maxHistory = 100;
+  private readonly maxQueueLength = 500;
 
   constructor(concurrency = 5) {
     this.concurrency = concurrency;
@@ -50,7 +59,12 @@ class EmailQueue {
    * Resolves immediately with the unique job ID.
    */
   enqueueMail(options: QueuedMailOptions): string {
+    if (this.queue.length >= this.maxQueueLength) {
+      throw new Error("Email test queue capacity reached; try again shortly.");
+    }
+
     const jobId = `mail-job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const ownerId: QueueJobOwner = options.ownerId ?? "operator";
 
     const statusObj: QueuedMailJobStatus = {
       id: jobId,
@@ -64,7 +78,7 @@ class EmailQueue {
       const oldestKey = this.jobStatusMap.keys().next().value;
       if (oldestKey) this.jobStatusMap.delete(oldestKey);
     }
-    this.jobStatusMap.set(jobId, statusObj);
+    this.jobStatusMap.set(jobId, { ownerId, dto: statusObj });
 
     logger.info(`[EmailQueue] Queued test email job ${jobId} for ${options.to}`);
 
@@ -111,18 +125,32 @@ class EmailQueue {
     return jobId;
   }
 
-  getJobStatus(jobId: string): QueuedMailJobStatus | undefined {
-    return this.jobStatusMap.get(jobId);
+  getJobStatus(jobId: string, requesterOwner: QueueJobOwner): QueuedMailJobStatus | undefined {
+    const entry = this.jobStatusMap.get(jobId);
+    if (!entry) return undefined;
+    if (requesterOwner !== "operator" && entry.ownerId !== requesterOwner) {
+      return undefined;
+    }
+    return { ...entry.dto };
   }
 
-  getRecentJobs(): QueuedMailJobStatus[] {
-    return Array.from(this.jobStatusMap.values()).reverse();
+  getRecentJobs(requesterOwner: QueueJobOwner): QueuedMailJobStatus[] {
+    const all = Array.from(this.jobStatusMap.values()).reverse();
+    const filtered =
+      requesterOwner === "operator"
+        ? all
+        : all.filter((entry) => entry.ownerId === requesterOwner);
+    return filtered.map((entry) => ({ ...entry.dto }));
   }
 
   /**
    * Synchronous job dispatch (waits for job completion before returning).
    */
   async add<T>(job: QueueJob<T>): Promise<T> {
+    if (this.queue.length >= this.maxQueueLength) {
+      throw new Error("Email test queue capacity reached; try again shortly.");
+    }
+
     return new Promise((resolve, reject) => {
       this.queue.push({
         job,

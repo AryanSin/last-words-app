@@ -3,14 +3,51 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.runMessageTriggerService = void 0;
+exports.runMessageTriggerService = exports.cancelUserQueuedDeliveryJobs = void 0;
 const client_1 = require("@prisma/client");
 const constants_1 = require("../config/constants");
 const prisma_1 = __importDefault(require("../config/prisma"));
 const messageTriggerHelpers_1 = require("../helpers/messageTriggerHelpers");
 const messageDeliveryQueue_1 = require("../queues/messageDeliveryQueue");
 const loggers_1 = require("../utils/loggers");
+const redisLock_1 = require("../utils/redisLock");
+const cancelUserQueuedDeliveryJobs = async (userId) => {
+    const userMessages = await prisma_1.default.message.findMany({
+        where: {
+            userId,
+            status: {
+                not: client_1.MessageStatus.SENT,
+            },
+        },
+        select: {
+            id: true,
+        },
+    });
+    let removedCount = 0;
+    for (const msg of userMessages) {
+        try {
+            const job = await messageDeliveryQueue_1.messageDeliveryQueue.getJob(`msg-${msg.id}`);
+            if (job) {
+                const state = await job.getState();
+                if (state === "waiting" || state === "delayed" || state === "prioritized") {
+                    await job.remove();
+                    removedCount++;
+                }
+            }
+        }
+        catch (err) {
+            loggers_1.logger.warn(`[TriggerService] Failed to cancel queued job for message ${msg.id}:`, err);
+        }
+    }
+    return removedCount;
+};
+exports.cancelUserQueuedDeliveryJobs = cancelUserQueuedDeliveryJobs;
 const runMessageTriggerService = async () => {
+    const lockToken = await (0, redisLock_1.acquireLock)("run-message-trigger", 120000);
+    if (!lockToken) {
+        (0, loggers_1.messageJobLogger)("[TriggerService] Another message trigger evaluation is already running; skipping duplicate execution.");
+        return;
+    }
     const startDate = new Date();
     let cronJobExecution = {
         startedAt: startDate,
@@ -25,6 +62,11 @@ const runMessageTriggerService = async () => {
                 },
                 failedAttempts: {
                     lt: constants_1.MAX_MAIL_RETRIES,
+                },
+                user: {
+                    NOT: {
+                        archived: true,
+                    },
                 },
             },
             select: {
@@ -46,12 +88,15 @@ const runMessageTriggerService = async () => {
                 name: `send-message-${msg.id}`,
                 data: { messageId: msg.id },
                 opts: {
-                    jobId: `msg-${msg.id}-${Date.now()}`,
+                    // Deterministic jobId prevents duplicate queued jobs for the same message
+                    jobId: `msg-${msg.id}`,
                     attempts: 3,
                     backoff: {
                         type: "exponential",
                         delay: 5000,
                     },
+                    removeOnComplete: true,
+                    removeOnFail: true,
                 },
             }));
             await messageDeliveryQueue_1.messageDeliveryQueue.addBulk(jobs);
@@ -72,6 +117,9 @@ const runMessageTriggerService = async () => {
             completedAt: new Date(),
             status: `FAILED: ${String(err?.message || err).slice(0, 200)}`,
         };
+    }
+    finally {
+        await (0, redisLock_1.releaseLock)("run-message-trigger", lockToken);
     }
     await prisma_1.default.jobExecution.create({
         data: cronJobExecution,

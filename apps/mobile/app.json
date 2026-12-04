@@ -10,7 +10,7 @@
       "mobile",
       "com.googleusercontent.apps.840121535735-bih3vg653l2kfj48pdbdi587p5hcqkhs"
     ],
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.lastwords.app"
@@ -18,14 +18,14 @@
     "android": {
       "package": "com.lastwords.app",
       "adaptiveIcon": {
-        "backgroundColor": "#080C14",
+        "backgroundColor": "#FBF8F1",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "androidNavigationBar": {
-        "backgroundColor": "#080C14",
-        "barStyle": "light-content"
+        "backgroundColor": "#FBF8F1",
+        "barStyle": "dark-content"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -41,9 +41,9 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#080C14",
+          "backgroundColor": "#FBF8F1",
           "dark": {
-            "backgroundColor": "#080C14"
+            "backgroundColor": "#171614"
           }
         }
       ]

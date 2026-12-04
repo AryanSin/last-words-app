@@ -1,12 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
   DarkTheme as NavDarkTheme,
+  DefaultTheme as NavLightTheme,
   ThemeProvider as NavThemeProvider,
 } from "@react-navigation/native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
 import {
   DarkTheme as ExpoDarkTheme,
+  DefaultTheme as ExpoLightTheme,
   ThemeProvider as ExpoThemeProvider,
   Stack,
   useRouter,
@@ -18,8 +20,9 @@ import React, { useEffect, useState } from "react";
 import { AppState, AppStateStatus } from "react-native";
 import "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { Colors } from "../constants/theme";
+import { Colors, Fonts } from "../constants/theme";
 import { useColorScheme } from "../hooks/use-color-scheme";
+import { useThemeStore } from "../store/useThemeStore";
 import { useAuthStore } from "../store/useAuthStore";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -29,8 +32,10 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
-  const scheme = useColorScheme() ?? "dark";
+  const scheme = useColorScheme();
   const colors = Colors[scheme];
+  const isDark = scheme === "dark";
+  const hydrateTheme = useThemeStore((s) => s.hydrateTheme);
 
   const [fontsLoaded] = useFonts({
     ...Ionicons.font,
@@ -73,7 +78,8 @@ export default function RootLayout() {
   }, [isAuthenticated, isLoading, segments, router]);
 
   useEffect(() => {
-    // Initialize authentication from storage
+    // Initialize theme preference & authentication from storage
+    hydrateTheme();
     initAuth();
 
     // Refresh last login and slide mobile refresh token when user returns to active app
@@ -89,47 +95,50 @@ export default function RootLayout() {
     return () => {
       subscription.remove();
     };
-  }, [initAuth, performBackgroundCheckIn, trySilentTokenRefresh]);
+  }, [initAuth, hydrateTheme, performBackgroundCheckIn, trySilentTokenRefresh]);
 
-  const vaultTheme = {
-    ...NavDarkTheme,
-    ...ExpoDarkTheme,
-    dark: true,
+  const baseNavTheme = isDark ? NavDarkTheme : NavLightTheme;
+  const baseExpoTheme = isDark ? ExpoDarkTheme : ExpoLightTheme;
+
+  const archivalTheme = {
+    ...baseNavTheme,
+    ...baseExpoTheme,
+    dark: isDark,
     colors: {
-      ...NavDarkTheme.colors,
-      ...ExpoDarkTheme.colors,
+      ...baseNavTheme.colors,
+      ...baseExpoTheme.colors,
       primary: colors.primary,
-      background: "#080C14",
-      card: "#090D16",
-      text: "#F8FAFC",
-      border: "#1E293B",
-      notification: "#EF4444",
+      background: colors.background,
+      card: colors.surface,
+      text: colors.text,
+      border: colors.border,
+      notification: colors.gold,
     },
   };
 
   return (
-    <SafeAreaProvider style={{ flex: 1, backgroundColor: "#080C14" }}>
+    <SafeAreaProvider style={{ flex: 1, backgroundColor: colors.background }}>
       <QueryClientProvider client={queryClient}>
-        <NavThemeProvider value={vaultTheme}>
-          <ExpoThemeProvider value={vaultTheme}>
+        <NavThemeProvider value={archivalTheme}>
+          <ExpoThemeProvider value={archivalTheme}>
             <Stack
               screenOptions={{
                 headerShown: false,
-                contentStyle: { backgroundColor: "#080C14" },
+                contentStyle: { backgroundColor: colors.background },
               }}
             >
               <Stack.Screen
                 name="(tabs)"
                 options={{
                   headerShown: false,
-                  contentStyle: { backgroundColor: "#080C14" },
+                  contentStyle: { backgroundColor: colors.background },
                 }}
               />
               <Stack.Screen
                 name="(auth)/login"
                 options={{
                   headerShown: false,
-                  contentStyle: { backgroundColor: "#080C14" },
+                  contentStyle: { backgroundColor: colors.background },
                 }}
               />
               <Stack.Screen
@@ -137,7 +146,7 @@ export default function RootLayout() {
                 options={{
                   headerShown: false,
                   animation: "none",
-                  contentStyle: { backgroundColor: "#080C14" },
+                  contentStyle: { backgroundColor: colors.background },
                 }}
               />
               <Stack.Screen
@@ -145,20 +154,32 @@ export default function RootLayout() {
                 options={{
                   presentation: "modal",
                   headerShown: true,
-                  title: "New Message",
-                  headerStyle: { backgroundColor: colors.headerBackground },
-                  headerTintColor: colors.headerText,
-                  contentStyle: { backgroundColor: "#080C14" },
+                  title: "Compose Letter",
+                  headerStyle: { backgroundColor: colors.background },
+                  headerTintColor: colors.text,
+                  headerTitleStyle: {
+                    fontFamily: Fonts?.serif,
+                    fontWeight: "600",
+                    fontSize: 18,
+                  },
+                  headerShadowVisible: false,
+                  contentStyle: { backgroundColor: colors.background },
                 }}
               />
               <Stack.Screen
                 name="messages/[id]"
                 options={{
                   headerShown: true,
-                  title: "Message Details",
-                  headerStyle: { backgroundColor: colors.headerBackground },
-                  headerTintColor: colors.headerText,
-                  contentStyle: { backgroundColor: "#080C14" },
+                  title: "Sealed Letter",
+                  headerStyle: { backgroundColor: colors.background },
+                  headerTintColor: colors.text,
+                  headerTitleStyle: {
+                    fontFamily: Fonts?.serif,
+                    fontWeight: "600",
+                    fontSize: 18,
+                  },
+                  headerShadowVisible: false,
+                  contentStyle: { backgroundColor: colors.background },
                 }}
               />
               <Stack.Screen
@@ -166,14 +187,20 @@ export default function RootLayout() {
                 options={{
                   presentation: "modal",
                   headerShown: true,
-                  title: "Edit Message",
-                  headerStyle: { backgroundColor: colors.headerBackground },
-                  headerTintColor: colors.headerText,
-                  contentStyle: { backgroundColor: "#080C14" },
+                  title: "Edit Letter",
+                  headerStyle: { backgroundColor: colors.background },
+                  headerTintColor: colors.text,
+                  headerTitleStyle: {
+                    fontFamily: Fonts?.serif,
+                    fontWeight: "600",
+                    fontSize: 18,
+                  },
+                  headerShadowVisible: false,
+                  contentStyle: { backgroundColor: colors.background },
                 }}
               />
             </Stack>
-            <StatusBar style="light" />
+            <StatusBar style={isDark ? "light" : "dark"} />
           </ExpoThemeProvider>
         </NavThemeProvider>
       </QueryClientProvider>

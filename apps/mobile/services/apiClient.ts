@@ -249,11 +249,16 @@ export const api = {
       }
     },
 
-    async logout() {
-      const refreshToken = await tokenStorage.getRefreshToken();
-      const accessToken = await tokenStorage.getAccessToken();
+    async logout(overrideTokens?: {
+      accessToken?: string | null;
+      refreshToken?: string | null;
+    }) {
+      const refreshToken =
+        overrideTokens?.refreshToken ?? (await tokenStorage.getRefreshToken());
+      const accessToken =
+        overrideTokens?.accessToken ?? (await tokenStorage.getAccessToken());
 
-      // Immediately clear local credentials
+      // Ensure local credentials are cleared
       await tokenStorage.clearSession();
 
       if (refreshToken || accessToken) {

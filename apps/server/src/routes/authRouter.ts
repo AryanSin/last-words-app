@@ -6,6 +6,7 @@ import {
   sendOtpSchema,
   verifyOtpSchema,
 } from "@shared/schemas/authSchemas";
+import { userCheckInSchema } from "@shared/schemas/userSchemas";
 import express from "express";
 import {
   createUser,
@@ -58,6 +59,10 @@ authRouter
 
 authRouter
   .route("/check-in")
-  .post(catchAsync(authenticateToken), catchAsync(handleCheckIn));
+  .post(
+    catchAsync(authenticateToken),
+    validate(userCheckInSchema),
+    catchAsync(handleCheckIn),
+  );
 
 export default authRouter;

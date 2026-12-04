@@ -17,7 +17,9 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BotanicalCrest } from "../../components/ArchivalMarks";
 import { GoogleIcon } from "../../components/GoogleIcon";
+import { Fonts } from "../../constants/theme";
 import { useResponsive } from "../../hooks/useResponsive";
 import { useTheme } from "../../hooks/use-theme-color";
 import { biometricService } from "../../services/biometricService";
@@ -32,8 +34,10 @@ export default function LoginScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
-  const { colors, isDark } = useTheme();
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
+  const { colors, paperShadow } = useTheme();
   const { isWide } = useResponsive();
 
   const login = useAuthStore((s) => s.login);
@@ -270,7 +274,7 @@ export default function LoginScreen() {
           contentContainerStyle={[styles.scrollContent, isWide && styles.scrollContentWide]}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Header */}
+          {/* Archival Cover Header */}
           <View style={styles.header}>
             <View
               style={[
@@ -278,16 +282,21 @@ export default function LoginScreen() {
                 { backgroundColor: colors.primarySurface, borderColor: colors.primaryBorder },
               ]}
             >
-              <Text style={[styles.brandLogoText, { color: colors.primary }]}>LW</Text>
+              <BotanicalCrest size={30} color={colors.primary} />
             </View>
-            <Text style={[styles.logoTitle, { color: colors.text }]}>LAST WORDS</Text>
+            <Text style={[styles.logoTitle, { color: colors.text }]}>Last Words</Text>
             <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-              Automated Inactivity Messaging & Switch
+              Quiet stewardship for sealed letters & periodic check-ins
             </Text>
           </View>
 
           {/* Mode Tabs */}
-          <View style={[styles.tabContainer, { backgroundColor: colors.surfaceRaised }]}>
+          <View
+            style={[
+              styles.tabContainer,
+              { backgroundColor: colors.surfaceRaised, borderColor: colors.borderSubtle },
+            ]}
+          >
             {(["login", "register"] as AuthMode[]).map((tab) => {
               const isSelected = mode === tab;
               return (
@@ -295,7 +304,11 @@ export default function LoginScreen() {
                   key={tab}
                   style={[
                     styles.tab,
-                    isSelected && { backgroundColor: colors.primary },
+                    isSelected && {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      borderWidth: 1,
+                    },
                   ]}
                   onPress={() => {
                     setMode(tab);
@@ -303,24 +316,31 @@ export default function LoginScreen() {
                   activeOpacity={0.8}
                   accessible={true}
                   accessibilityRole="tab"
-                  accessibilityLabel={tab === "login" ? "Log In" : "Sign Up"}
+                  accessibilityLabel={tab === "login" ? "Sign In" : "Create Account"}
                   accessibilityState={{ selected: isSelected }}
                 >
                   <Text
                     style={[
                       styles.tabText,
-                      { color: isSelected ? "#FFFFFF" : colors.textMuted },
+                      { color: isSelected ? colors.text : colors.textMuted },
+                      isSelected && { fontWeight: "700" },
                     ]}
                   >
-                    {tab === "login" ? "Log In" : "Sign Up"}
+                    {tab === "login" ? "Sign In" : "Create Account"}
                   </Text>
                 </TouchableOpacity>
               );
             })}
           </View>
 
-          {/* Forms */}
-          <View style={[styles.form, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          {/* Paper Form Sheet */}
+          <View
+            style={[
+              styles.form,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              paperShadow,
+            ]}
+          >
             {mode === "register" && (
               <View style={styles.inputGroup}>
                 <Text style={[styles.label, { color: colors.textMuted }]}>Full Name</Text>
@@ -333,7 +353,7 @@ export default function LoginScreen() {
                       color: colors.text,
                     },
                   ]}
-                  placeholder="John Doe"
+                  placeholder="Clara Bennett"
                   placeholderTextColor={colors.textSubtle}
                   value={name}
                   onChangeText={setName}
@@ -378,7 +398,7 @@ export default function LoginScreen() {
                     color: colors.text,
                   },
                 ]}
-                placeholder="••••••••"
+                placeholder="Enter password"
                 placeholderTextColor={colors.textSubtle}
                 value={password}
                 onChangeText={setPassword}
@@ -397,31 +417,31 @@ export default function LoginScreen() {
               ]}
               onPress={handleEmailAuth}
               disabled={loading || googleLoading}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={mode === "login" ? "Sign In to Last Words" : "Create Last Words Account"}
               accessibilityState={{ disabled: loading || googleLoading, busy: loading }}
             >
               {loading ? (
-                <ActivityIndicator color={isDark ? "#080C14" : "#FFFFFF"} />
+                <ActivityIndicator color={colors.onPrimary} />
               ) : (
                 <Text
                   style={[
                     styles.primaryButtonText,
-                    { color: isDark ? "#080C14" : "#FFFFFF" },
+                    { color: colors.onPrimary },
                   ]}
                 >
-                  {mode === "login" ? "Sign In to Last Words" : "Create Last Words Account"}
+                  {mode === "login" ? "Enter Sanctuary" : "Create Account"}
                 </Text>
               )}
             </TouchableOpacity>
 
             {/* Divider */}
             <View style={styles.dividerContainer}>
-              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-              <Text style={[styles.dividerText, { color: colors.textMuted }]}>OR</Text>
-              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+              <View style={[styles.dividerLine, { backgroundColor: colors.borderSubtle }]} />
+              <Text style={[styles.dividerText, { color: colors.textSubtle }]}>or</Text>
+              <View style={[styles.dividerLine, { backgroundColor: colors.borderSubtle }]} />
             </View>
 
             {/* Google Authentication Button */}
@@ -439,7 +459,7 @@ export default function LoginScreen() {
               activeOpacity={0.8}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel={mode === "login" ? "Sign In with Google" : "Sign Up with Google"}
+              accessibilityLabel={mode === "login" ? "Continue with Google" : "Sign Up with Google"}
               accessibilityState={{ disabled: googleLoading || loading, busy: googleLoading }}
             >
               {googleLoading ? (
@@ -448,7 +468,7 @@ export default function LoginScreen() {
                 <>
                   <GoogleIcon size={20} />
                   <Text style={[styles.googleButtonText, { color: colors.text }]}>
-                    {mode === "login" ? "Sign In with Google" : "Sign Up with Google"}
+                    {mode === "login" ? "Continue with Google" : "Sign Up with Google"}
                   </Text>
                 </>
               )}
@@ -460,8 +480,8 @@ export default function LoginScreen() {
               style={[
                 styles.biometricButton,
                 {
-                  borderColor: colors.border,
-                  backgroundColor: colors.surfaceRaised,
+                  borderColor: colors.primaryBorder,
+                  backgroundColor: colors.primarySurface,
                 },
               ]}
               onPress={handleBiometricUnlock}
@@ -477,7 +497,7 @@ export default function LoginScreen() {
                 size={20}
                 color={colors.primary}
               />
-              <Text style={[styles.biometricButtonText, { color: colors.text }]}>
+              <Text style={[styles.biometricButtonText, { color: colors.primary }]}>
                 Unlock with {biometricType}
               </Text>
             </TouchableOpacity>
@@ -498,7 +518,7 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   scrollContentWide: {
-    maxWidth: 440,
+    maxWidth: 460,
     width: "100%",
     alignSelf: "center",
     paddingHorizontal: 24,
@@ -506,85 +526,87 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: "center",
-    marginBottom: 32,
+    marginBottom: 28,
   },
   brandLogoBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    borderWidth: 1.2,
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 14,
   },
-  brandLogoText: {
-    fontSize: 18,
-    fontWeight: "900",
-    letterSpacing: -0.5,
-  },
   logoTitle: {
+    fontFamily: Fonts?.serif,
     fontSize: 32,
-    fontWeight: "800",
-    letterSpacing: 2,
+    fontWeight: "600",
+    letterSpacing: -0.2,
   },
   subtitle: {
+    fontFamily: Fonts?.sans,
     fontSize: 14,
-    marginTop: 8,
+    lineHeight: 20,
+    marginTop: 6,
     textAlign: "center",
+    maxWidth: 320,
   },
   tabContainer: {
     flexDirection: "row",
     borderRadius: 12,
+    borderWidth: 1,
     padding: 4,
-    marginBottom: 24,
+    marginBottom: 20,
+    gap: 4,
   },
   tab: {
     flex: 1,
     minHeight: 44,
     justifyContent: "center",
-    paddingVertical: 10,
     alignItems: "center",
-    borderRadius: 8,
+    borderRadius: 9,
   },
   tabText: {
+    fontFamily: Fonts?.sans,
     fontSize: 14,
-    fontWeight: "600",
+    fontWeight: "500",
   },
   form: {
-    padding: 20,
-    borderRadius: 16,
+    padding: 22,
+    borderRadius: 20,
     borderWidth: 1,
   },
   inputGroup: {
     marginBottom: 16,
   },
   label: {
-    fontSize: 13,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
     fontWeight: "600",
     marginBottom: 6,
   },
   input: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
+    minHeight: 48,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    fontFamily: Fonts?.sans,
     fontSize: 15,
   },
   primaryButton: {
     minHeight: 52,
     justifyContent: "center",
-    paddingVertical: 15,
     borderRadius: 12,
     alignItems: "center",
-    marginTop: 8,
+    marginTop: 6,
   },
   buttonDisabled: {
-    opacity: 0.6,
+    opacity: 0.65,
   },
   primaryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 15.5,
+    fontWeight: "600",
   },
   dividerContainer: {
     flexDirection: "row",
@@ -593,42 +615,41 @@ const styles = StyleSheet.create({
   },
   dividerLine: {
     flex: 1,
-    height: 1,
+    height: StyleSheet.hairlineWidth,
   },
   dividerText: {
     marginHorizontal: 12,
+    fontFamily: Fonts?.sans,
     fontSize: 12,
     fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 1,
   },
   googleButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 52,
+    minHeight: 50,
     gap: 10,
-    paddingVertical: 14,
     borderRadius: 12,
     borderWidth: 1,
   },
   googleButtonText: {
-    fontSize: 15,
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
     fontWeight: "600",
   },
   biometricButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 52,
+    minHeight: 50,
     gap: 8,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderRadius: 14,
-    paddingVertical: 14,
     marginTop: 18,
   },
   biometricButtonText: {
-    fontSize: 14,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
+    fontWeight: "600",
   },
 });

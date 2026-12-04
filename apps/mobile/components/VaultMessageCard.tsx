@@ -1,322 +1,331 @@
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { Fonts } from "../constants/theme";
 import { useTheme } from "../hooks/use-theme-color";
 import { MessageItem } from "../hooks/useMessages";
+import { EnvelopeFlapSeam, WaxSealMark } from "./ArchivalMarks";
 
 interface VaultMessageCardProps {
   item: MessageItem;
+  relationshipTag?: string;
+  defaultThresholdDays?: number;
   onPress: () => void;
-  onEdit?: () => void;
+  onEdit: () => void;
   onDelete: () => void;
   isDeleting?: boolean;
 }
 
 export const VaultMessageCard: React.FC<VaultMessageCardProps> = ({
   item,
+  relationshipTag,
+  defaultThresholdDays = 30,
   onPress,
   onEdit,
   onDelete,
   isDeleting = false,
 }) => {
-  const { colors, isDark } = useTheme();
+  const { colors, paperShadow } = useTheme();
 
-  const isEditable = item.status !== "SENT";
-  const isUrgent = (item.daysRemaining ?? 999) <= 7 && item.status === "PENDING";
+  const isSent = item.status === "SENT";
+  const isFailed = item.status === "FAILED";
+  const isPending = item.status === "PENDING";
 
-  const getCardBorderColor = () => {
-    if (item.status === "FAILED") return colors.dangerBorder;
-    if (item.status === "SENT") return colors.successBorder;
-    if (isUrgent) return colors.warning;
-    return colors.border;
-  };
+  const sealLabel = isSent
+    ? "Delivered"
+    : isFailed
+      ? "Attention Needed"
+      : "Sealed · Encrypted";
 
-  const renderStatusBadge = () => {
-    switch (item.status) {
-      case "SENT":
-        return (
-          <View
-            style={[
-              styles.badge,
-              {
-                backgroundColor: colors.successSurface,
-                borderColor: colors.success,
-              },
-            ]}
-          >
-            <Ionicons name="checkmark-done" size={12} color={colors.success} />
-            <Text style={[styles.badgeText, { color: colors.success }]}>DISPATCHED</Text>
-          </View>
-        );
-      case "FAILED":
-        return (
-          <View
-            style={[
-              styles.badge,
-              {
-                backgroundColor: colors.dangerSurface,
-                borderColor: colors.danger,
-              },
-            ]}
-          >
-            <Ionicons name="alert-circle" size={12} color={colors.danger} />
-            <Text style={[styles.badgeText, { color: colors.danger }]}>FAILED</Text>
-          </View>
-        );
-      case "PENDING":
-      default:
-        return (
-          <View
-            style={[
-              styles.badge,
-              {
-                backgroundColor: isUrgent ? colors.warningSurface : colors.pulseEmeraldSurface,
-                borderColor: isUrgent ? colors.warning : colors.pulseEmerald,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.dot,
-                { backgroundColor: isUrgent ? colors.warning : colors.pulseEmerald },
-              ]}
-            />
-            <Text
-              style={[
-                styles.badgeText,
-                { color: isUrgent ? colors.warning : colors.pulseEmerald },
-              ]}
-            >
-              {item.daysRemaining !== undefined
-                ? `${item.daysRemaining}D REMAINING`
-                : "ARMED"}
-            </Text>
-          </View>
-        );
-    }
-  };
+  const sealAccent = isSent
+    ? colors.primary
+    : isFailed
+      ? colors.danger
+      : colors.gold;
+
+  const sealFill = isSent
+    ? colors.primary
+    : isFailed
+      ? colors.danger
+      : colors.gold;
+
+  const recipientDisplay = item.recipientName?.trim() || "Designated Recipient";
+  const letterSubject = item.title?.trim() || "Untitled Sealed Letter";
+  const effectiveDelay = item.triggerAfterDays || defaultThresholdDays;
+
+  const delayLabel = isSent
+    ? item.sentAt
+      ? `Dispatched ${new Date(item.sentAt).toLocaleDateString()}`
+      : "Dispatched"
+    : item.triggerAfterDays
+      ? `${item.triggerAfterDays}d custom rule`
+      : `${effectiveDelay}d cadence`;
+
+  const countdownLabel =
+    isPending && typeof item.daysRemaining === "number"
+      ? item.daysRemaining <= 0
+        ? "Dispatch pending"
+        : `Releases in ${item.daysRemaining}d if silent`
+      : null;
 
   return (
-    <View
+    <TouchableOpacity
       style={[
-        styles.card,
+        styles.envelope,
         {
           backgroundColor: colors.surface,
-          borderColor: getCardBorderColor(),
+          borderColor: colors.border,
         },
+        paperShadow,
       ]}
+      onPress={onPress}
+      activeOpacity={0.86}
+      accessible={true}
+      accessibilityRole="button"
+      accessibilityLabel={`Sealed letter to ${recipientDisplay}: ${letterSubject}. Status: ${sealLabel}.`}
+      accessibilityHint="Opens sealed letter details"
     >
-      <TouchableOpacity
-        onPress={onPress}
-        activeOpacity={0.8}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel={`${item.title || "Untitled message"} to ${item.recipientName || item.recipientEmail || "Designated Recipient"}, status ${item.status === "SENT" ? "delivered" : item.status === "FAILED" ? "delivery failed" : `${item.daysRemaining !== undefined ? `${item.daysRemaining} days remaining` : "armed"}`}`}
-        accessibilityHint="Tap to view message details"
-      >
-        {/* Header: Title and Status Badge */}
-        <View style={styles.cardHeader}>
-          <View style={styles.titleWrapper}>
-            <Text style={[styles.title, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
-              {item.title || "Untitled Last Words Message"}
+      {/* Subtle architectural envelope flap seam */}
+      <View style={styles.flapContainer} pointerEvents="none">
+        <EnvelopeFlapSeam stroke={colors.borderSubtle} tint={colors.surfaceRaised} />
+      </View>
+
+      {/* Main Envelope Body (sensitive body content intentionally kept hidden until opened) */}
+      <View style={styles.envelopeBody}>
+        <View style={styles.topRow}>
+          <View style={styles.addressBlock}>
+            <View style={styles.badgeRow}>
+              <View
+                style={[
+                  styles.sealStatusPill,
+                  {
+                    backgroundColor: isSent
+                      ? colors.primarySurface
+                      : isFailed
+                        ? colors.dangerSurface
+                        : colors.goldSurface,
+                    borderColor: isSent
+                      ? colors.primaryBorder
+                      : isFailed
+                        ? colors.dangerBorder
+                        : colors.goldBorder,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={isSent ? "checkmark-circle-outline" : isFailed ? "alert-circle-outline" : "lock-closed-outline"}
+                  size={12}
+                  color={sealAccent}
+                />
+                <Text style={[styles.sealStatusText, { color: sealAccent }]}>
+                  {sealLabel}
+                </Text>
+              </View>
+
+              {relationshipTag ? (
+                <View
+                  style={[
+                    styles.tagPill,
+                    {
+                      backgroundColor: colors.surfaceRaised,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.tagPillText, { color: colors.textMuted }]}>
+                    {relationshipTag}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <Text style={[styles.recipientHeading, { color: colors.text }]} numberOfLines={1}>
+              To {recipientDisplay}
             </Text>
-            <Text style={[styles.recipient, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail">
-              To: {item.recipientName || item.recipientEmail || "Designated Recipient"}
+            <Text style={[styles.subjectLine, { color: colors.textMuted }]} numberOfLines={1}>
+              {letterSubject}
             </Text>
           </View>
-          {renderStatusBadge()}
-        </View>
 
-        {/* Message preview snippet */}
-        <View
-          style={[
-            styles.previewBox,
-            { backgroundColor: isDark ? "#090D16" : "#F8FAFC", borderColor: colors.borderSubtle },
-          ]}
-        >
-          <Text style={[styles.previewText, { color: colors.textMuted }]} numberOfLines={2} ellipsizeMode="tail">
-            {item.content}
-          </Text>
-        </View>
-      </TouchableOpacity>
-
-      {/* Footer Details & Action Buttons */}
-      <View style={[styles.cardFooter, { borderTopColor: colors.borderSubtle }]}>
-        <View style={styles.channelInfo}>
-          <View
-            style={[
-              styles.channelChip,
-              {
-                backgroundColor: colors.primarySurface,
-                borderColor: colors.primaryBorder,
-              },
-            ]}
-          >
-            <Ionicons
-              name="mail"
-              size={12}
-              color={colors.primary}
+          <View style={styles.sealCrestWrap}>
+            <WaxSealMark
+              size={40}
+              fill={sealFill}
+              stroke={colors.border}
+              innerColor="#FFFDF8"
             />
-            <Text
-              style={[
-                styles.channelChipText,
-                {
-                  color: colors.primary,
-                },
-              ]}
-            >
-              EMAIL
-            </Text>
           </View>
-
-          <Text style={[styles.triggerText, { color: colors.textSubtle }]}>
-            {item.triggerAfterDays ? `${item.triggerAfterDays}d trigger` : "Account Default"}
-          </Text>
         </View>
 
-        <View style={styles.actions}>
-          {isEditable && onEdit && (
+        {/* Sealed privacy note instead of leaking sensitive letter body */}
+        <View style={[styles.sealedStrip, { borderTopColor: colors.borderSubtle }]}>
+          <View style={styles.metaCol}>
+            <View style={styles.metaItem}>
+              <Ionicons name="mail-outline" size={13} color={colors.textSubtle} />
+              <Text style={[styles.metaText, { color: colors.textSubtle }]} numberOfLines={1}>
+                {item.recipientEmail || "No email"}
+              </Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Ionicons name="time-outline" size={13} color={colors.textSubtle} />
+              <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
+                {delayLabel}
+                {countdownLabel ? ` · ${countdownLabel}` : ""}
+              </Text>
+            </View>
+          </View>
+
+          {/* Footer actions (>= 44pt targets) */}
+          <View style={styles.actionsRow}>
+            {isPending && (
+              <TouchableOpacity
+                style={[styles.iconActionBtn, { borderColor: colors.border, backgroundColor: colors.surfaceRaised }]}
+                onPress={onEdit}
+                activeOpacity={0.75}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit letter to ${recipientDisplay}`}
+              >
+                <Ionicons name="create-outline" size={17} color={colors.text} />
+              </TouchableOpacity>
+            )}
+
             <TouchableOpacity
-              onPress={onEdit}
-              style={[styles.actionBtn, { backgroundColor: colors.primarySurface }]}
-              activeOpacity={0.7}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={[
+                styles.iconActionBtn,
+                { borderColor: colors.dangerBorder, backgroundColor: colors.dangerSurface },
+              ]}
+              onPress={onDelete}
+              disabled={isDeleting}
+              activeOpacity={0.75}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Edit message"
-              accessibilityHint="Opens editor for this message"
+              accessibilityLabel={`Delete letter to ${recipientDisplay}`}
             >
-              <Ionicons name="create-outline" size={16} color={colors.primary} />
+              {isDeleting ? (
+                <ActivityIndicator size="small" color={colors.danger} />
+              ) : (
+                <Ionicons name="trash-outline" size={17} color={colors.danger} />
+              )}
             </TouchableOpacity>
-          )}
-
-          <TouchableOpacity
-            onPress={onDelete}
-            style={[styles.actionBtn, { backgroundColor: colors.dangerSurface }]}
-            disabled={isDeleting}
-            activeOpacity={0.7}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Delete message"
-            accessibilityHint="Permanently deletes this message"
-            accessibilityState={{ disabled: isDeleting, busy: isDeleting }}
-          >
-            <Ionicons name="trash-outline" size={16} color={colors.danger} />
-          </TouchableOpacity>
+          </View>
         </View>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 18,
-    padding: 16,
+  envelope: {
+    borderRadius: 16,
+    borderWidth: 1,
     marginBottom: 14,
-    borderWidth: 1.2,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
+    overflow: "hidden",
   },
-  cardHeader: {
+  flapContainer: {
+    height: 26,
+    width: "100%",
+  },
+  envelopeBody: {
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    paddingTop: 2,
+  },
+  topRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: 10,
-    gap: 8,
-  },
-  titleWrapper: {
-    flex: 1,
-    minWidth: 0,
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: "700",
-    letterSpacing: -0.2,
-  },
-  recipient: {
-    fontSize: 12,
-    marginTop: 2,
-    fontWeight: "500",
-  },
-  badge: {
-    flexShrink: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  badgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-  },
-  previewBox: {
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  previewText: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  cardFooter: {
-    flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    borderTopWidth: 1,
-    paddingTop: 10,
+    gap: 12,
   },
-  channelInfo: {
+  addressBlock: {
     flex: 1,
-    minWidth: 0,
+  },
+  badgeRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
+    marginBottom: 8,
   },
-  channelChip: {
-    flexShrink: 0,
+  sealStatusPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
     borderWidth: 1,
   },
-  channelChipText: {
+  sealStatusText: {
+    fontFamily: Fonts?.sans,
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "600",
   },
-  triggerText: {
-    flexShrink: 1,
+  tagPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  tagPillText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  recipientHeading: {
+    fontFamily: Fonts?.serif,
+    fontSize: 18,
+    fontWeight: "600",
+    lineHeight: 24,
+  },
+  subjectLine: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13,
+    marginTop: 2,
+  },
+  sealCrestWrap: {
+    paddingTop: 4,
+  },
+  sealedStrip: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  metaCol: {
+    flex: 1,
+    gap: 4,
+  },
+  metaItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  metaText: {
+    fontFamily: Fonts?.sans,
     fontSize: 12,
-    fontWeight: "500",
+    flexShrink: 1,
   },
-  actions: {
-    flexShrink: 0,
+  actionsRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-  actionBtn: {
-    minWidth: 44,
-    minHeight: 44,
+  iconActionBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 10,
   },
 });
-

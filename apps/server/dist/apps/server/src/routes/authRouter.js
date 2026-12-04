@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const authSchemas_1 = require("@shared/schemas/authSchemas");
+const userSchemas_1 = require("@shared/schemas/userSchemas");
 const express_1 = __importDefault(require("express"));
 const authController_1 = require("../controllers/authController");
 const authMiddleware_1 = require("../middleware/authMiddleware");
@@ -37,5 +38,5 @@ authRouter
     .post((0, validate_1.default)(authSchemas_1.verifyOtpSchema), (0, catchAsync_1.catchAsync)(authController_1.verifyWhatsAppOtp));
 authRouter
     .route("/check-in")
-    .post((0, catchAsync_1.catchAsync)(authMiddleware_1.authenticateToken), (0, catchAsync_1.catchAsync)(authController_1.handleCheckIn));
+    .post((0, catchAsync_1.catchAsync)(authMiddleware_1.authenticateToken), (0, validate_1.default)(userSchemas_1.userCheckInSchema), (0, catchAsync_1.catchAsync)(authController_1.handleCheckIn));
 exports.default = authRouter;

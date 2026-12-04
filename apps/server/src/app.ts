@@ -1,24 +1,15 @@
 import cors from "cors";
 import express, { Request, Response } from "express";
-import { testMessageSchema } from "@shared/schemas/messageSchemas";
-import {
-  getQueuedMailJobStatusController,
-  getRecentQueuedMailJobsController,
-  testMessageDeliveryController,
-} from "./controllers/messageController";
+import { CORS_ORIGIN } from "./config/env";
 import swaggerRouter from "./docs/swagger";
-import {
-  authenticateToken,
-  optionalAuthenticateToken,
-} from "./middleware/authMiddleware";
+import { authenticateToken } from "./middleware/authMiddleware";
 import {
   globalErrorHandler,
   prismaErrorHandler,
 } from "./middleware/errorMiddleware";
+import { requireJobSecret } from "./middleware/operatorAuthMiddleware";
 import globalRateLimiter from "./middleware/rateLimiter/globalRateLimiter";
-import messageRateLimiter from "./middleware/rateLimiter/messageRateLimiter";
 import { addRequestTime } from "./middleware/requestBodyModificationMiddleWare";
-import validate from "./middleware/validate";
 import authRouter from "./routes/authRouter";
 import jobRouter from "./routes/jobRouter";
 import messageRouter from "./routes/messageRouter";
@@ -29,14 +20,31 @@ import { httpLogger } from "./utils/logger";
 
 const app = express();
 
-app.use(cors());
+// Trust first reverse proxy hop when computing req.ip for IP rate limiters
+app.set("trust proxy", 1);
+
+const allowedOrigins = CORS_ORIGIN.split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors(
+    allowedOrigins.length > 0
+      ? { origin: allowedOrigins }
+      : process.env.NODE_ENV === "production"
+        ? { origin: false }
+        : undefined,
+  ),
+);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(httpLogger);
 app.use(addRequestTime);
 app.use(globalRateLimiter);
 
-app.use("/docs", swaggerRouter);
+if (process.env.NODE_ENV !== "production" || process.env.ENABLE_SWAGGER === "true") {
+  app.use("/docs", swaggerRouter);
+}
 
 app.get("/", (req: Request, res: Response) => {
   res.json({
@@ -50,31 +58,8 @@ app.get("/health", (req: Request, res: Response) => {
   res.json({ status: "healthy", uptime: process.uptime() });
 });
 
-app.use("/jobs", jobRouter);
+app.use("/jobs", requireJobSecret, jobRouter);
 app.use("/auth", authRouter);
-
-app.post(
-  [
-    "/messages/test",
-    "/messages/test/",
-    "/messages/test-send",
-    "/messages/test-send/",
-  ],
-  messageRateLimiter,
-  catchAsync(optionalAuthenticateToken),
-  validate(testMessageSchema),
-  catchAsync(testMessageDeliveryController),
-);
-
-app.get(
-  ["/messages/test/queue", "/messages/test/queue/"],
-  catchAsync(getRecentQueuedMailJobsController),
-);
-
-app.get(
-  "/messages/test/queue/:jobId",
-  catchAsync(getQueuedMailJobStatusController),
-);
 
 app.use(catchAsync(authenticateToken));
 

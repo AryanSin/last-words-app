@@ -21,8 +21,11 @@ import {
   updateUserDefaultTrigger,
   verifyCurrentUserPassword,
 } from "../controllers/userController";
+import { requireJobSecret } from "../middleware/operatorAuthMiddleware";
+import authRateLimiter from "../middleware/rateLimiter/authRateLimiter";
 import userRateLimiter from "../middleware/rateLimiter/userRateLimiter";
 import validate from "../middleware/validate";
+import { userCheckInSchema } from "@shared/schemas/userSchemas";
 import { catchAsync } from "../utils/catchAsync";
 import { loggerMiddlewareFunction, userLogger } from "../utils/loggers";
 
@@ -38,9 +41,10 @@ userRouter
 userRouter.get("/switch-status", catchAsync(getCurrentUserSwitchStatus));
 userRouter.get("/me/switch-status", catchAsync(getCurrentUserSwitchStatus));
 
-userRouter.post("/check-in", catchAsync(checkInCurrentUser));
+userRouter.post("/check-in", validate(userCheckInSchema), catchAsync(checkInCurrentUser));
 userRouter.post(
   "/verify-password",
+  authRateLimiter,
   validate(verifyPasswordSchema),
   catchAsync(verifyCurrentUserPassword),
 );
@@ -57,9 +61,9 @@ userRouter.delete(
   catchAsync(removePushToken),
 );
 
-userRouter.route("/").get(catchAsync(getAllUsers));
+userRouter.route("/").get(requireJobSecret, catchAsync(getAllUsers));
 
-userRouter.get("/count", catchAsync(getUsersCount));
+userRouter.get("/count", requireJobSecret, catchAsync(getUsersCount));
 
 userRouter.route("/:id/messages").get(catchAsync(getMessagesByUserId));
 

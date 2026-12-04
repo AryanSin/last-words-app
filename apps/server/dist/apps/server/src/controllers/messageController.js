@@ -127,8 +127,12 @@ const testMessageDeliveryController = async (req, res, next) => {
 };
 exports.testMessageDeliveryController = testMessageDeliveryController;
 const getQueuedMailJobStatusController = async (req, res, next) => {
+    const requesterOwner = req.isOperator ? "operator" : Number(req.user?.id);
+    if (!req.isOperator && !Number.isInteger(requesterOwner)) {
+        throw new AppError_1.default("Unauthorized", 401);
+    }
     const jobId = String(req.params.jobId);
-    const job = (0, messageTestService_1.getQueuedMailJobStatus)(jobId);
+    const job = (0, messageTestService_1.getQueuedMailJobStatus)(jobId, requesterOwner);
     if (!job) {
         throw new AppError_1.default("Queued email job not found", 404);
     }
@@ -136,7 +140,11 @@ const getQueuedMailJobStatusController = async (req, res, next) => {
 };
 exports.getQueuedMailJobStatusController = getQueuedMailJobStatusController;
 const getRecentQueuedMailJobsController = async (req, res, next) => {
-    const jobs = (0, messageTestService_1.getRecentQueuedMailJobs)();
+    const requesterOwner = req.isOperator ? "operator" : Number(req.user?.id);
+    if (!req.isOperator && !Number.isInteger(requesterOwner)) {
+        throw new AppError_1.default("Unauthorized", 401);
+    }
+    const jobs = (0, messageTestService_1.getRecentQueuedMailJobs)(requesterOwner);
     return (0, successResponse_1.default)(res, jobs, 200);
 };
 exports.getRecentQueuedMailJobsController = getRecentQueuedMailJobsController;

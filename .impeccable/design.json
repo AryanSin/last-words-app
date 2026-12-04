@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T00:08:00.000Z",
+  "title": "Design System: Last Words",
+  "extensions": {
+    "colorMeta": {
+      "paper-ivory": {
+        "role": "neutral",
+        "displayName": "Paper Ivory",
+        "canonical": "#FBF8F1",
+        "tonalRamp": ["#FFFDF8", "#FBF8F1", "#F3EDE0", "#EAE1D0", "#DDD4C2"]
+      },
+      "botanical-forest": {
+        "role": "primary",
+        "displayName": "Botanical Forest",
+        "canonical": "#274E3B",
+        "tonalRamp": ["#EAF1EC", "#BFD4C6", "#34674E", "#274E3B", "#111C16"]
+      },
+      "antique-brass": {
+        "role": "secondary",
+        "displayName": "Antique Brass",
+        "canonical": "#946628",
+        "tonalRamp": ["#F7EFE1", "#DFCBA6", "#D2A765", "#946628", "#76501D"]
+      },
+      "study-charcoal": {
+        "role": "neutral-dark",
+        "displayName": "Study Charcoal",
+        "canonical": "#171614",
+        "tonalRamp": ["#3D3830", "#2B2823", "#211F1C", "#171614"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Timepiece Serif Display",
+        "purpose": "Days remaining readout inside RadialCountdown."
+      },
+      "headline": {
+        "displayName": "Archival Masthead",
+        "purpose": "Primary screen headers across Pulse, Letters, and Safeguards."
+      },
+      "body": {
+        "displayName": "Stationery & UI Copy",
+        "purpose": "Georgia/serif for letter prose; system sans for metadata and forms."
+      }
+    },
+    "shadows": [
+      {
+        "name": "paperLight",
+        "value": "0 1px 2px rgba(31, 36, 33, 0.04), 0 8px 24px rgba(105, 89, 63, 0.06)",
+        "purpose": "Soft paper elevation on Warm Ivory daylight cards."
+      },
+      {
+        "name": "paperDark",
+        "value": "0 2px 12px rgba(0, 0, 0, 0.35)",
+        "purpose": "Ambient card separation on Evening Study charcoal."
+      }
+    ],
+    "breakpoints": [
+      { "name": "isSmallMobile", "value": "<380px" },
+      { "name": "isWide", "value": ">=768px" },
+      { "name": "isDesktop", "value": ">=1024px" }
+    ]
+  },
+  "narrative": {
+    "northStar": "Quiet Stewardship",
+    "dos": [
+      "Keep sensitive sealed letter bodies concealed until opened in the detail reader.",
+      "Honor minimum 44pt/48dp touch targets on every action and selector.",
+      "Use semantic onPrimary/onDanger ink tokens across light and dark appearances."
+    ],
+    "donts": [
+      "Never add small uppercase eyebrow kickers above headings.",
+      "Never stack bordered cards inside bordered cards or add left-edge accent stripes.",
+      "Never expose unencrypted body snippets inside Sealed Letters Vault cards."
+    ]
+  }
+}

@@ -9,4 +9,5 @@ data:
   LOG_LEVEL: "info"
   REDIS_HOST: "redis-service.last-words.svc.cluster.local"
   REDIS_PORT: "6379"
-  WHATSAPP_PROVIDER: "dev"
+  # Production requires a real WhatsApp provider ("twilio" or "meta"); "dev" is disallowed in NODE_ENV=production
+  WHATSAPP_PROVIDER: "twilio"

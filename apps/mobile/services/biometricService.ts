@@ -57,7 +57,7 @@ export const biometricService = {
     promptMessage = "Confirm your identity for Last Words",
     options?: { allowFallbackOnUnsupported?: boolean; fallbackLabel?: string },
   ): Promise<boolean> {
-    const allowFallback = options?.allowFallbackOnUnsupported ?? true;
+    const allowFallback = options?.allowFallbackOnUnsupported ?? false;
     if (Platform.OS === "web") {
       return allowFallback;
     }

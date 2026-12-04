@@ -22,7 +22,6 @@ const runMessageDeliveryTest = async (params, currentUser) => {
         `This is a test message from Last Words to verify message delivery services at ${new Date().toISOString()}.`;
     const targetEmail = params.recipientEmail ||
         currentUser?.email ||
-        process.env.SMTP_USER ||
         "test-recipient@example.com";
     const targetPhone = params.recipientPhone ||
         currentUser?.phoneNumber ||
@@ -130,7 +129,6 @@ const runMessageDeliveryTest = async (params, currentUser) => {
                                 previewUrl: sendRes.previewUrl,
                                 durationMs: Date.now() - serviceStartTime,
                                 details: {
-                                    host: process.env.SMTP_HOST || "smtp.ethereal.email (fallback)",
                                     mode: process.env.SMTP_HOST ? "live_smtp" : "ethereal_test_inbox",
                                     sync: true,
                                 },
@@ -145,6 +143,7 @@ const runMessageDeliveryTest = async (params, currentUser) => {
                             content,
                             senderName: currentUser?.name || "Last Words Admin",
                             recipientName: "Test Recipient",
+                            ownerId: currentUser?.id ?? "operator",
                             customOptions: params.smtpHost && params.smtpUser && params.smtpPass
                                 ? {
                                     host: params.smtpHost,
@@ -171,7 +170,7 @@ const runMessageDeliveryTest = async (params, currentUser) => {
                                 queue: "emailQueue",
                                 jobId,
                                 mode: "background_mailing_queue",
-                                host: params.smtpHost || process.env.SMTP_HOST || "smtp.gmail.com",
+                                host: params.smtpHost ? params.smtpHost : "configured_mail_transport",
                                 message: "Test mail added to queue successfully. Processing in background without timeouts.",
                             },
                         };
@@ -186,7 +185,7 @@ const runMessageDeliveryTest = async (params, currentUser) => {
                         error: err?.message || String(err),
                         durationMs: Date.now() - serviceStartTime,
                         details: {
-                            host: params.smtpHost || process.env.SMTP_HOST || "none",
+                            host: params.smtpHost ? params.smtpHost : "configured_mail_transport",
                         },
                     };
                 }
@@ -194,7 +193,11 @@ const runMessageDeliveryTest = async (params, currentUser) => {
             }
             case "twilio": {
                 try {
-                    const twilioClient = new whatsappService_1.TwilioWhatsAppService(params.twilioAccountSid, params.twilioAuthToken, params.twilioFromNumber);
+                    // Do not pair caller-supplied accountSid with server TWILIO_AUTH_TOKEN
+                    const customCredsProvided = Boolean(params.twilioAccountSid || params.twilioAuthToken || params.twilioFromNumber);
+                    const twilioClient = customCredsProvided
+                        ? new whatsappService_1.TwilioWhatsAppService(params.twilioAccountSid || "", params.twilioAuthToken || "", params.twilioFromNumber || "")
+                        : new whatsappService_1.TwilioWhatsAppService();
                     const mode = params.twilioMode || "whatsapp";
                     let sendRes;
                     if (mode === "sms") {
@@ -252,6 +255,16 @@ const runMessageDeliveryTest = async (params, currentUser) => {
                 break;
             }
             case "dev": {
+                if (process.env.NODE_ENV === "production") {
+                    results["dev"] = {
+                        success: false,
+                        provider: "dev",
+                        recipient: targetPhone,
+                        error: "Dev provider is disabled in production.",
+                        durationMs: Date.now() - serviceStartTime,
+                    };
+                    break;
+                }
                 try {
                     const devClient = new whatsappService_1.DevWhatsAppService();
                     const sendRes = await devClient.sendMessage(targetPhone, content, title);
@@ -360,11 +373,11 @@ const runMessageDeliveryTest = async (params, currentUser) => {
     };
 };
 exports.runMessageDeliveryTest = runMessageDeliveryTest;
-const getQueuedMailJobStatus = (jobId) => {
-    return emailQueue_1.emailQueue.getJobStatus(jobId);
+const getQueuedMailJobStatus = (jobId, requesterOwner) => {
+    return emailQueue_1.emailQueue.getJobStatus(jobId, requesterOwner);
 };
 exports.getQueuedMailJobStatus = getQueuedMailJobStatus;
-const getRecentQueuedMailJobs = () => {
-    return emailQueue_1.emailQueue.getRecentJobs();
+const getRecentQueuedMailJobs = (requesterOwner) => {
+    return emailQueue_1.emailQueue.getRecentJobs(requesterOwner);
 };
 exports.getRecentQueuedMailJobs = getRecentQueuedMailJobs;

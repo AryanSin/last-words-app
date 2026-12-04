@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendReminderEmail = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = exports.resolveFromAddress = void 0;
+exports.sendCustomEmail = exports.verifyEmailConnection = exports.sendReminderEmail = exports.sendEmail = exports.initializeEmailService = exports.resetTransporter = exports.resolveIPv4Host = exports.assertSafeSmtpTarget = exports.resolveFromAddress = void 0;
 const dns_1 = __importDefault(require("dns"));
 const google_auth_library_1 = require("google-auth-library");
 const net_1 = __importDefault(require("net"));
@@ -156,6 +156,88 @@ const sendViaGmailApi = async (fromAddress, to, subject, text, html) => {
     }
     return { messageId: payload.id || "gmail-api-sent", previewUrl: false };
 };
+const ALLOWED_CUSTOM_SMTP_PORTS = new Set([25, 465, 587, 2525]);
+function isPrivateOrReservedIPv4(ip) {
+    const parts = ip.split(".").map((p) => Number(p));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127)
+        return true; // 0/8, 10/8, loopback
+    if (a === 100 && b >= 64 && b <= 127)
+        return true; // CGNAT 100.64/10
+    if (a === 169 && b === 254)
+        return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31)
+        return true; // private 172.16/12
+    if (a === 192 && b === 168)
+        return true; // private 192.168/16
+    if (a === 192 && b === 0 && parts[2] === 0)
+        return true; // 192.0.0/24
+    if (a === 192 && b === 0 && parts[2] === 2)
+        return true; // TEST-NET-1
+    if (a === 198 && (b === 18 || b === 19))
+        return true; // benchmark
+    if (a >= 224)
+        return true; // multicast & reserved
+    return false;
+}
+function isPrivateOrReservedIPv6(ip) {
+    const normalized = ip.toLowerCase();
+    if (normalized === "::" || normalized === "::1")
+        return true;
+    if (normalized.startsWith("fe80:") || normalized.startsWith("fc") || normalized.startsWith("fd")) {
+        return true;
+    }
+    if (normalized.startsWith("ff"))
+        return true;
+    if (normalized.startsWith("::ffff:")) {
+        return isPrivateOrReservedIPv4(normalized.slice("::ffff:".length));
+    }
+    return false;
+}
+const assertSafeSmtpTarget = async (host, port) => {
+    const trimmedHost = host?.trim();
+    if (!trimmedHost || trimmedHost.length > 253) {
+        throw new Error("Invalid custom SMTP host");
+    }
+    if (!ALLOWED_CUSTOM_SMTP_PORTS.has(port)) {
+        throw new Error(`Unsupported SMTP port (${port}); allowed ports are 25, 465, 587, 2525`);
+    }
+    const ipVersion = net_1.default.isIP(trimmedHost);
+    if (ipVersion === 4) {
+        if (isPrivateOrReservedIPv4(trimmedHost)) {
+            throw new Error("Custom SMTP host cannot target loopback, private, or link-local addresses");
+        }
+        return trimmedHost;
+    }
+    if (ipVersion === 6) {
+        throw new Error("Custom SMTP host must resolve to a public IPv4 address");
+    }
+    const records = await dns_1.default.promises.lookup(trimmedHost, { all: true });
+    if (!records || records.length === 0) {
+        throw new Error("Unable to resolve custom SMTP host");
+    }
+    let safeIpv4 = null;
+    for (const rec of records) {
+        if (rec.family === 4) {
+            if (isPrivateOrReservedIPv4(rec.address)) {
+                throw new Error("Custom SMTP host resolved to a restricted internal IPv4 address");
+            }
+            if (!safeIpv4)
+                safeIpv4 = rec.address;
+        }
+        else if (rec.family === 6 && isPrivateOrReservedIPv6(rec.address)) {
+            throw new Error("Custom SMTP host resolved to a restricted internal IPv6 address");
+        }
+    }
+    if (!safeIpv4) {
+        throw new Error("Custom SMTP host must have at least one public IPv4 record");
+    }
+    return safeIpv4;
+};
+exports.assertSafeSmtpTarget = assertSafeSmtpTarget;
 /**
  * Resolves a hostname strictly to an IPv4 address so Nodemailer's internal
  * resolver cannot randomly select or fall back to an unreachable IPv6 address.
@@ -178,8 +260,8 @@ exports.resolveIPv4Host = resolveIPv4Host;
  * Builds a Nodemailer SMTP transporter pinned to an IPv4 address while
  * preserving the original hostname for TLS SNI certificate verification.
  */
-const createSmtpTransport = async (config) => {
-    const resolvedHost = await (0, exports.resolveIPv4Host)(config.host);
+const createSmtpTransport = async (config, prevalidatedIp) => {
+    const resolvedHost = prevalidatedIp || (await (0, exports.resolveIPv4Host)(config.host));
     return nodemailer_1.default.createTransport({
         host: resolvedHost,
         port: config.port,
@@ -233,7 +315,10 @@ const initializeEmailService = async (forceReload = false) => {
             loggers_1.logger.info(`Initialized live IPv4 SMTP transport (${smtpHost}:${port})`);
             return;
         }
-        // Dev fallback: Ethereal test account
+        if (process.env.NODE_ENV === "production") {
+            throw new Error("[Security] Email transport credentials (Gmail OAuth or SMTP) are missing in production; refusing Ethereal test fallback.");
+        }
+        // Dev fallback: Ethereal test account (non-production only)
         const testAccount = await nodemailer_1.default.createTestAccount();
         loggers_1.logger.info(`Initialized test email transport (${testAccount.user})`);
         transporter = await createSmtpTransport({
@@ -247,6 +332,9 @@ const initializeEmailService = async (forceReload = false) => {
     }
     catch (err) {
         loggers_1.logger.error("Failed to initialize email transport:", err);
+        if (process.env.NODE_ENV === "production") {
+            throw err;
+        }
     }
 };
 exports.initializeEmailService = initializeEmailService;
@@ -313,13 +401,14 @@ exports.verifyEmailConnection = verifyEmailConnection;
 const sendCustomEmail = async (options) => {
     const port = options.port || 587;
     const secure = options.secure ?? port === 465;
+    const validatedIp = await (0, exports.assertSafeSmtpTarget)(options.host, port);
     const customTransporter = await createSmtpTransport({
         host: options.host,
         port,
         secure,
         user: options.user,
         pass: options.pass,
-    });
+    }, validatedIp);
     const mail = (0, emailTemplates_1.buildMessageEmail)(options.subject, options.content, options.senderName, options.recipientName);
     const fromAddress = options.from ||
         process.env.SMTP_FROM ||

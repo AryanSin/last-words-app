@@ -1,10 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useState } from "react";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,347 +10,328 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { WaxSealMark } from "../../components/ArchivalMarks";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { useResponsive } from "../../hooks/useResponsive";
+import { Fonts } from "../../constants/theme";
 import { useTheme } from "../../hooks/use-theme-color";
 import { useDeleteMessage, useMessage } from "../../hooks/useMessages";
+import { useResponsive } from "../../hooks/useResponsive";
+import { letterMetaService } from "../../services/letterMetaService";
 import { useAuthStore } from "../../store/useAuthStore";
 
-export default function MessageDetailScreen() {
+export default function SealedLetterDetailScreen() {
+  const { colors, paperShadow } = useTheme();
+  const { isWide, formMaxWidth } = useResponsive();
   const router = useRouter();
-  const { colors, isDark } = useTheme();
-  const { isWide } = useResponsive();
-  const user = useAuthStore((s) => s.user);
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const messageId = id ? parseInt(id, 10) : undefined;
+  const params = useLocalSearchParams<{ id?: string }>();
+  const messageId = params.id ? Number(params.id) : null;
 
+  const user = useAuthStore((s) => s.user);
   const { data: message, isLoading, error } = useMessage(messageId);
   const deleteMutation = useDeleteMessage();
 
+  const [relationshipTag, setRelationshipTag] = useState<string | undefined>(undefined);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showRecipientPreview, setShowRecipientPreview] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
-  const isEditable = message && message.status !== "SENT";
+  useFocusEffect(
+    useCallback(() => {
+      if (!messageId) return;
+      letterMetaService
+        .getForMessage(String(messageId))
+        .then((meta) => setRelationshipTag(meta?.relationshipTag));
+    }, [messageId]),
+  );
 
-  const performDelete = async () => {
+  const confirmDelete = async () => {
     if (!messageId) return;
+    setDeleteError("");
     try {
       await deleteMutation.mutateAsync(messageId);
+      await letterMetaService.removeForMessage(String(messageId));
       setShowDeleteModal(false);
       router.replace("/(tabs)/messages");
     } catch (err: any) {
-      if (Platform.OS !== "web") {
-        Alert.alert("Delete Failed", err.message || "Failed to delete message");
-      }
+      setShowDeleteModal(false);
+      setDeleteError(err.message || "Could not remove this sealed letter.");
     }
   };
 
   if (isLoading) {
     return (
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+      <SafeAreaView style={[styles.centered, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+          Decrypting sealed letter…
+        </Text>
       </SafeAreaView>
     );
   }
 
   if (error || !message) {
     return (
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={styles.centerContainer}>
-          <Ionicons name="alert-circle-outline" size={48} color={colors.danger} />
-          <Text style={[styles.errorTitle, { color: colors.text }]}>Message Not Found</Text>
-          <Text style={[styles.errorSubtitle, { color: colors.textMuted }]}>
-            {(error as Error)?.message || "The requested vault message could not be loaded."}
+      <SafeAreaView style={[styles.centered, { backgroundColor: colors.background }]}>
+        <Text style={[styles.errorTitle, { color: colors.text }]}>Letter Not Found</Text>
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+          {(error as any)?.message || "This letter could not be opened."}
+        </Text>
+        <TouchableOpacity
+          style={[styles.primaryBackBtn, { backgroundColor: colors.primary }]}
+          onPress={() => router.back()}
+        >
+          <Text style={[styles.primaryBackBtnText, { color: colors.onPrimary }]}>
+            Return to Vault
           </Text>
-          <TouchableOpacity
-            style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            onPress={() => router.back()}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Return to Messages"
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.backButtonText, { color: colors.text }]}>Return to Messages</Text>
-          </TouchableOpacity>
-        </View>
+        </TouchableOpacity>
       </SafeAreaView>
     );
   }
+
+  const isSent = message.status === "SENT";
+  const isFailed = message.status === "FAILED";
+  const isEditable = message.status === "PENDING";
+
+  const statusLabel = isSent
+    ? "Delivered"
+    : isFailed
+      ? "Attention Needed"
+      : "Sealed · Encrypted";
+
+  const statusColor = isSent
+    ? colors.primary
+    : isFailed
+      ? colors.danger
+      : colors.gold;
+
+  const statusSurface = isSent
+    ? colors.primarySurface
+    : isFailed
+      ? colors.dangerSurface
+      : colors.goldSurface;
+
+  const statusBorder = isSent
+    ? colors.primaryBorder
+    : isFailed
+      ? colors.dangerBorder
+      : colors.goldBorder;
 
   const createdDate = message.createdAt ? new Date(message.createdAt) : null;
   const sentDate = message.sentAt ? new Date(message.sentAt) : null;
 
   return (
-    <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView edges={["bottom"]} style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, isWide && styles.scrollContentWide]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isWide && { maxWidth: formMaxWidth, alignSelf: "center", width: "100%" },
+        ]}
+        showsVerticalScrollIndicator={false}
       >
-        {/* Header with Title & Status */}
-        <View style={[styles.headerCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.titleRow}>
-            <Text style={[styles.title, { color: colors.text }]}>{message.title || "Untitled Last Words Message"}</Text>
-            {message.status === "SENT" ? (
-              <View style={[styles.statusBadge, { backgroundColor: colors.successSurface, borderColor: colors.success }]}>
-                <Ionicons name="checkmark-circle" size={14} color={colors.success} />
-                <Text style={[styles.statusText, { color: colors.success }]}>DELIVERED</Text>
-              </View>
-            ) : message.status === "FAILED" ? (
-              <View style={[styles.statusBadge, { backgroundColor: colors.dangerSurface, borderColor: colors.danger }]}>
-                <Ionicons name="alert-circle" size={14} color={colors.danger} />
-                <Text style={[styles.statusText, { color: colors.danger }]}>FAILED</Text>
-              </View>
-            ) : (
-              <View style={[styles.statusBadge, { backgroundColor: colors.warningSurface, borderColor: colors.warning }]}>
-                <Ionicons name="time" size={14} color={colors.warning} />
-                <Text style={[styles.statusText, { color: colors.warning }]}>
-                  {message.daysRemaining !== undefined
-                    ? `${message.daysRemaining}D UNTIL TRIGGER`
-                    : "PENDING"}
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {message.status === "SENT" && sentDate && (
-            <View style={[styles.sentInfoRow, { borderTopColor: colors.border }]}>
-              <Ionicons name="send" size={14} color={colors.success} />
-              <Text style={[styles.sentInfoText, { color: colors.success }]}>
-                Dispatched on {sentDate.toLocaleDateString()} at{" "}
-                {sentDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Failed Delivery Notice */}
-        {message.status === "FAILED" && (
-          <View style={[styles.failedBanner, { backgroundColor: colors.dangerSurface, borderColor: colors.danger }]}>
-            <Ionicons name="warning" size={22} color={colors.danger} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.failedBannerTitle, { color: colors.danger }]}>Delivery Failed</Text>
-              <Text style={[styles.failedBannerText, { color: colors.textMuted }]}>
-                {message.lastError ||
-                  "The dispatch could not be completed after maximum retries. You can edit the recipient info to retry."}
-              </Text>
-            </View>
-          </View>
-        )}
-
-        {/* Full Message Content Card */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.contentHeaderRow}>
-            <Text style={[styles.cardSectionTitle, { color: colors.textMuted }]}>Message Content</Text>
-            <View style={[styles.sealedBadge, { backgroundColor: colors.primarySurface }]}>
-              <Ionicons name="lock-closed" size={11} color={colors.primary} />
-              <Text style={[styles.sealedBadgeText, { color: colors.primary }]}>Encrypted at Rest</Text>
-            </View>
-          </View>
-          <View style={[styles.contentBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-            <Text style={[styles.contentText, { color: colors.text }]} selectable>
-              {message.content}
+        {deleteError ? (
+          <View
+            style={[
+              styles.errorBanner,
+              { backgroundColor: colors.dangerSurface, borderColor: colors.dangerBorder },
+            ]}
+          >
+            <Ionicons name="alert-circle-outline" size={17} color={colors.danger} />
+            <Text style={[styles.errorBannerText, { color: colors.danger }]}>
+              {deleteError}
             </Text>
           </View>
-        </View>
+        ) : null}
 
-        {/* Recipient & Channel Info */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Text style={[styles.cardSectionTitle, { color: colors.textMuted }]}>Recipient & Delivery Channels</Text>
-          <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
-            Confidential until triggered. Recipients have not been contacted.
-          </Text>
+        {/* Stationery Letter Card */}
+        <View
+          style={[
+            styles.letterCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
+          <View style={styles.letterHeader}>
+            <View style={{ flex: 1 }}>
+              <View style={styles.badgeRow}>
+                <View
+                  style={[
+                    styles.statusPill,
+                    { backgroundColor: statusSurface, borderColor: statusBorder },
+                  ]}
+                >
+                  <Ionicons
+                    name={
+                      isSent
+                        ? "checkmark-circle-outline"
+                        : isFailed
+                          ? "alert-circle-outline"
+                          : "lock-closed-outline"
+                    }
+                    size={13}
+                    color={statusColor}
+                  />
+                  <Text style={[styles.statusPillText, { color: statusColor }]}>
+                    {statusLabel}
+                  </Text>
+                </View>
 
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Recipient Name</Text>
-            <Text style={[styles.infoValue, { color: colors.text }]}>{message.recipientName || "None specified"}</Text>
-          </View>
+                {relationshipTag ? (
+                  <View
+                    style={[
+                      styles.tagPill,
+                      { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.tagPillText, { color: colors.textMuted }]}>
+                      {relationshipTag}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
 
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Delivery Route</Text>
-            <View
-              style={[
-                styles.channelBadge,
-                { backgroundColor: colors.primarySurface },
-              ]}
-            >
-              <Ionicons name="mail" size={14} color={colors.primary} />
-              <Text style={[styles.channelBadgeText, { color: colors.primary }]}>
-                VERIFIED EMAIL
+              <Text style={[styles.recipientHeader, { color: colors.text }]}>
+                To {message.recipientName || "Designated Recipient"}
+              </Text>
+              <Text style={[styles.recipientEmail, { color: colors.textMuted }]}>
+                {message.recipientEmail || "No email"}
               </Text>
             </View>
+
+            <WaxSealMark
+              size={44}
+              fill={statusColor}
+              stroke={colors.border}
+              innerColor="#FFFDF8"
+            />
           </View>
 
-          {message.recipientEmail ? (
-            <>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Recipient Email</Text>
-                <Text style={[styles.infoValue, { color: colors.text }]} selectable>
-                  {message.recipientEmail}
-                </Text>
-              </View>
-            </>
-          ) : null}
+          <View style={[styles.hairline, { backgroundColor: colors.borderSubtle }]} />
 
-          {message.recipientPhone ? (
-            <>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Recipient Phone</Text>
-                <Text style={[styles.infoValue, { color: colors.text }]} selectable>
-                  {message.recipientPhone}
-                </Text>
-              </View>
-            </>
-          ) : null}
+          <Text style={[styles.letterTitle, { color: colors.text }]}>
+            {message.title || "Sealed Letter"}
+          </Text>
+          <Text style={[styles.letterContent, { color: colors.text }]}>
+            {message.content}
+          </Text>
         </View>
 
-        {/* Recipient Dispatch Preview Simulation */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {/* Recipient Email Simulation */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
           <TouchableOpacity
-            style={styles.previewToggleHeader}
-            onPress={() => setShowRecipientPreview((prev) => !prev)}
-            activeOpacity={0.8}
+            style={styles.previewToggleRow}
+            onPress={() => setShowRecipientPreview((p) => !p)}
+            activeOpacity={0.75}
             accessible={true}
             accessibilityRole="button"
-            accessibilityLabel="Toggle Recipient Dispatch Preview"
+            accessibilityLabel="Toggle recipient dispatch preview"
             accessibilityState={{ expanded: showRecipientPreview }}
           >
-            <View style={styles.previewToggleLeft}>
-              <View
-                style={[
-                  styles.previewIconBox,
-                  { backgroundColor: colors.primarySurface },
-                ]}
-              >
-                <Ionicons
-                  name={showRecipientPreview ? "eye-outline" : "eye-off-outline"}
-                  size={18}
-                  color={colors.primary}
-                />
-              </View>
+            <View style={styles.previewLeft}>
+              <Ionicons name="mail-open-outline" size={19} color={colors.primary} />
               <View style={{ flex: 1 }}>
-                <Text style={[styles.previewSectionTitle, { color: colors.text }]}>
-                  Recipient Delivery Preview
+                <Text style={[styles.cardTitle, { color: colors.text }]}>
+                  Recipient Email Preview
                 </Text>
-                <Text style={[styles.previewSectionSubtitle, { color: colors.textMuted }]}>
-                  {showRecipientPreview
-                    ? "Simulating how this message appears when dispatched"
-                    : "Tap to preview what your recipient will receive"}
+                <Text style={[styles.cardSub, { color: colors.textMuted }]}>
+                  Exact layout delivered if your pulse lapses
                 </Text>
               </View>
             </View>
             <Ionicons
               name={showRecipientPreview ? "chevron-up" : "chevron-down"}
               size={18}
-              color={colors.textMuted}
+              color={colors.textSubtle}
             />
           </TouchableOpacity>
 
           {showRecipientPreview && (
             <View
               style={[
-                styles.envelopeContainer,
-                {
-                  backgroundColor: isDark ? "#090D16" : "#F8FAFC",
-                  borderColor: colors.border,
-                },
+                styles.previewEnvelope,
+                { backgroundColor: colors.surfaceRaised, borderColor: colors.borderSubtle },
               ]}
             >
-              {/* Envelope Header */}
-              <View style={[styles.envelopeHeader, { borderBottomColor: colors.borderSubtle }]}>
-                <View style={styles.envelopeRow}>
-                  <Text style={[styles.envelopeLabel, { color: colors.textMuted }]}>From:</Text>
-                  <Text style={[styles.envelopeValue, { color: colors.text }]}>
-                    Last Words Automated Dispatch Service
-                  </Text>
-                </View>
-                <View style={styles.envelopeRow}>
-                  <Text style={[styles.envelopeLabel, { color: colors.textMuted }]}>To:</Text>
-                  <Text style={[styles.envelopeValue, { color: colors.text }]}>
-                    {message.recipientName || "Designated Recipient"}{" "}
-                    &lt;{message.recipientEmail || "recipient@example.com"}&gt;
-                  </Text>
-                </View>
-                <View style={styles.envelopeRow}>
-                  <Text style={[styles.envelopeLabel, { color: colors.textMuted }]}>Subject:</Text>
-                  <Text style={[styles.envelopeValue, { color: colors.primary, fontWeight: "700" }]}>
-                    Confidential Notice: Last Words Dispatch from {user?.name || "Your Designated Contact"}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Envelope Intro Notice */}
-              <View
-                style={[
-                  styles.envelopeNotice,
-                  {
-                    backgroundColor: colors.primarySurface,
-                    borderColor: colors.primaryBorder,
-                  },
-                ]}
-              >
-                <Ionicons name="information-circle-outline" size={16} color={colors.primary} />
-                <Text style={[styles.envelopeNoticeText, { color: colors.textMuted }]}>
-                  This message was authored by {user?.name || "the sender"} and held in an encrypted vault. It was autonomously released following confirmed inactivity.
+              <Text style={[styles.previewLine, { color: colors.textMuted }]}>
+                From:{" "}
+                <Text style={{ color: colors.text, fontWeight: "600" }}>
+                  Last Words Dispatch Service
                 </Text>
-              </View>
-
-              {/* Envelope Body */}
-              <View style={styles.envelopeBody}>
-                <Text style={[styles.envelopeBodyTitle, { color: colors.text }]}>
-                  {message.title || "Untitled Message"}
+              </Text>
+              <Text style={[styles.previewLine, { color: colors.textMuted }]}>
+                To:{" "}
+                <Text style={{ color: colors.text, fontWeight: "600" }}>
+                  {message.recipientName || "Designated Recipient"} &lt;
+                  {message.recipientEmail || "recipient@example.com"}&gt;
                 </Text>
-                <Text style={[styles.envelopeBodyContent, { color: colors.text }]}>
-                  {message.content}
+              </Text>
+              <Text style={[styles.previewLine, { color: colors.textMuted }]}>
+                Subject:{" "}
+                <Text style={{ color: colors.primary, fontWeight: "600" }}>
+                  {message.title || `Personal Letter from ${user?.name || "Your Designated Contact"}`}
                 </Text>
-              </View>
-
-              {/* Envelope Footer */}
-              <View style={[styles.envelopeFooter, { borderTopColor: colors.borderSubtle }]}>
-                <Ionicons name="lock-closed" size={12} color={colors.textSubtle} />
-                <Text style={[styles.envelopeFooterText, { color: colors.textSubtle }]}>
-                  Delivered cryptographically via Last Words AES-256 GCM dead-man's switch.
-                </Text>
-              </View>
+              </Text>
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+              <Text style={[styles.previewBodyText, { color: colors.text }]}>
+                {message.content}
+              </Text>
             </View>
           )}
         </View>
 
-        {/* Inactivity Threshold & Timestamps */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Text style={[styles.cardSectionTitle, { color: colors.textMuted }]}>Trigger & Timestamps</Text>
+        {/* Trigger & Timestamps */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            paperShadow,
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.text, marginBottom: 12 }]}>
+            Release Rules & Timestamps
+          </Text>
 
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Inactivity Delay</Text>
-            <Text style={[styles.infoValue, { color: colors.text }]}>
+          <View style={styles.detailRow}>
+            <Text style={[styles.detailLabel, { color: colors.textMuted }]}>
+              Delivery Rule
+            </Text>
+            <Text style={[styles.detailValue, { color: colors.text }]}>
               {message.triggerAfterDays
-                ? `${message.triggerAfterDays} Days (Custom override for this message)`
-                : "Inheriting Account Default"}
+                ? `${message.triggerAfterDays} days (custom rule)`
+                : `Account cadence (${user?.defaultTriggerAfterDays || 30} days)`}
             </Text>
           </View>
 
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <View style={[styles.detailDivider, { backgroundColor: colors.borderSubtle }]} />
 
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Vaulted On</Text>
-            <Text style={[styles.infoValue, { color: colors.text }]}>
+          <View style={styles.detailRow}>
+            <Text style={[styles.detailLabel, { color: colors.textMuted }]}>
+              Sealed On
+            </Text>
+            <Text style={[styles.detailValue, { color: colors.text }]}>
               {createdDate
-                ? `${createdDate.toLocaleDateString()} ${createdDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                ? `${createdDate.toLocaleDateString()} · ${createdDate.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
                 : "N/A"}
             </Text>
           </View>
 
           {sentDate && (
             <>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Delivered On</Text>
-                <Text style={[styles.infoValue, { color: colors.success }]}>
-                  {sentDate.toLocaleDateString()}{" "}
+              <View style={[styles.detailDivider, { backgroundColor: colors.borderSubtle }]} />
+              <View style={styles.detailRow}>
+                <Text style={[styles.detailLabel, { color: colors.textMuted }]}>
+                  Delivered On
+                </Text>
+                <Text style={[styles.detailValue, { color: colors.primary }]}>
+                  {sentDate.toLocaleDateString()} ·{" "}
                   {sentDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                 </Text>
               </View>
@@ -360,42 +339,49 @@ export default function MessageDetailScreen() {
           )}
         </View>
 
-        {/* Delivery Audit History */}
+        {/* Delivery Audit Log (when present) */}
         {message.deliveryEvents && message.deliveryEvents.length > 0 && (
-          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <Text style={[styles.cardSectionTitle, { color: colors.textMuted }]}>Delivery Audit Log</Text>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              paperShadow,
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: colors.text, marginBottom: 12 }]}>
+              Delivery Record
+            </Text>
             {message.deliveryEvents.map((evt, idx) => (
-              <View key={evt.id || idx} style={[styles.eventItem, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                <View style={styles.eventHeader}>
-                  <View style={styles.eventChannel}>
-                    <Ionicons
-                      name="mail"
-                      size={14}
-                      color={colors.primary}
-                    />
-                    <Text style={[styles.eventChannelText, { color: colors.text }]}>EMAIL</Text>
-                    <Text style={[styles.eventRecipient, { color: colors.textMuted }]}>({evt.recipient})</Text>
-                  </View>
-                  <View
+              <View
+                key={evt.id || idx}
+                style={[
+                  styles.eventRow,
+                  idx < message.deliveryEvents!.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: colors.borderSubtle,
+                    paddingBottom: 12,
+                    marginBottom: 12,
+                  },
+                ]}
+              >
+                <View style={styles.eventTop}>
+                  <Text style={[styles.eventRecipient, { color: colors.text }]}>
+                    {evt.recipient}
+                  </Text>
+                  <Text
                     style={[
-                      styles.eventBadge,
-                      {
-                        backgroundColor: evt.success ? colors.successSurface : colors.dangerSurface,
-                        borderColor: evt.success ? colors.success : colors.danger,
-                      },
+                      styles.eventStatus,
+                      { color: evt.success ? colors.primary : colors.danger },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.eventBadgeText,
-                        { color: evt.success ? colors.success : colors.danger },
-                      ]}
-                    >
-                      {evt.success ? "SUCCESS" : "FAILED"}
-                    </Text>
-                  </View>
+                    {evt.success ? "Delivered" : "Failed"}
+                  </Text>
                 </View>
-                {evt.error && <Text style={[styles.eventError, { color: colors.danger }]}>{evt.error}</Text>}
+                {evt.error ? (
+                  <Text style={[styles.eventError, { color: colors.danger }]}>
+                    {evt.error}
+                  </Text>
+                ) : null}
                 <Text style={[styles.eventTime, { color: colors.textSubtle }]}>
                   {new Date(evt.createdAt).toLocaleString()}
                 </Text>
@@ -404,30 +390,30 @@ export default function MessageDetailScreen() {
           </View>
         )}
 
-        {/* Action Buttons */}
+        {/* Action Row */}
         <View style={styles.actionRow}>
           {isEditable && (
             <TouchableOpacity
-              style={[styles.editButton, { backgroundColor: colors.primary }]}
+              style={[styles.editBtn, { backgroundColor: colors.primary }]}
               onPress={() => router.push(`/messages/${message.id}/edit`)}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Edit Message"
+              accessibilityLabel="Edit Letter"
             >
-              <Ionicons name="create-outline" size={18} color={isDark ? "#080C14" : "#FFFFFF"} />
-              <Text style={[styles.editButtonText, { color: isDark ? "#080C14" : "#FFFFFF" }]}>
-                Edit Message
+              <Ionicons name="create-outline" size={18} color={colors.onPrimary} />
+              <Text style={[styles.editBtnText, { color: colors.onPrimary }]}>
+                Edit Letter
               </Text>
             </TouchableOpacity>
           )}
 
           <TouchableOpacity
             style={[
-              styles.deleteButton,
+              styles.deleteBtn,
               {
                 backgroundColor: colors.dangerSurface,
-                borderColor: colors.danger,
+                borderColor: colors.dangerBorder,
               },
               !isEditable && { flex: 1 },
             ]}
@@ -436,32 +422,26 @@ export default function MessageDetailScreen() {
             activeOpacity={0.8}
             accessible={true}
             accessibilityRole="button"
-            accessibilityLabel="Delete Message"
-            accessibilityState={{ disabled: deleteMutation.isPending, busy: deleteMutation.isPending }}
+            accessibilityLabel="Delete Letter"
           >
-            {deleteMutation.isPending ? (
-              <ActivityIndicator color={colors.danger} size="small" />
-            ) : (
-              <>
-                <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                <Text style={[styles.deleteButtonText, { color: colors.danger }]}>Delete Message</Text>
-              </>
-            )}
+            <Ionicons name="trash-outline" size={18} color={colors.danger} />
+            <Text style={[styles.deleteBtnText, { color: colors.danger }]}>
+              Delete Letter
+            </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
 
-      {/* Cross-Platform Custom Delete Confirmation Modal */}
       <ConfirmModal
         visible={showDeleteModal}
-        title="Delete Last Words Message"
-        message="Are you sure you want to permanently delete this message? This action cannot be reversed."
-        confirmText="Delete Message"
-        cancelText="Cancel"
+        title="Remove Sealed Letter?"
+        message="This sealed letter will be permanently deleted from your vault and cannot be recovered."
+        confirmText="Remove Letter"
+        cancelText="Keep Sealed"
         isDestructive={true}
         isLoading={deleteMutation.isPending}
         iconName="trash-outline"
-        onConfirm={performDelete}
+        onConfirm={confirmDelete}
         onCancel={() => setShowDeleteModal(false)}
       />
     </SafeAreaView>
@@ -472,345 +452,243 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  centerContainer: {
+  centered: {
     flex: 1,
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  scrollContentWide: {
-    maxWidth: 820,
-    width: "100%",
-    alignSelf: "center",
-    paddingHorizontal: 28,
-  },
-  headerCard: {
-    borderRadius: 16,
-    padding: 18,
-    borderWidth: 1,
-    marginBottom: 16,
-  },
-  contentHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  sealedBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  sealedBadgeText: {
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  titleRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
+    padding: 24,
     gap: 12,
   },
-  title: {
-    flex: 1,
-    fontSize: 20,
-    fontWeight: "700",
+  errorTitle: {
+    fontFamily: Fonts?.serif,
+    fontSize: 21,
+    fontWeight: "600",
   },
-  statusBadge: {
+  loadingText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 14,
+    textAlign: "center",
+  },
+  primaryBackBtn: {
+    minHeight: 48,
+    paddingHorizontal: 22,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 8,
+  },
+  primaryBackBtnText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
+    fontWeight: "600",
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 48,
+    gap: 16,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  errorBannerText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    flex: 1,
+  },
+  letterCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 22,
+  },
+  letterHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  badgeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginBottom: 10,
+  },
+  statusPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    borderWidth: 1,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.5,
-  },
-  sentInfoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-  },
-  sentInfoText: {
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  failedBanner: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
     borderWidth: 1,
-    padding: 14,
-    borderRadius: 14,
-    marginBottom: 16,
   },
-  failedBannerTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    marginBottom: 2,
+  statusPillText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 11.5,
+    fontWeight: "600",
   },
-  failedBannerText: {
-    fontSize: 13,
-    lineHeight: 18,
+  tagPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  tagPillText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  recipientHeader: {
+    fontFamily: Fonts?.serif,
+    fontSize: 20,
+    fontWeight: "600",
+  },
+  recipientEmail: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    marginTop: 2,
+  },
+  hairline: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 16,
+  },
+  letterTitle: {
+    fontFamily: Fonts?.serif,
+    fontSize: 21,
+    fontWeight: "600",
+    marginBottom: 10,
+  },
+  letterContent: {
+    fontFamily: Fonts?.serif,
+    fontSize: 16.5,
+    lineHeight: 27,
   },
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
+    borderWidth: 1,
     padding: 18,
-    borderWidth: 1,
-    marginBottom: 16,
   },
-  cardSectionTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 1,
-    marginBottom: 4,
+  previewToggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 44,
   },
-  cardSubtitle: {
-    fontSize: 12,
-    lineHeight: 16,
-    marginBottom: 12,
+  previewLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    flex: 1,
   },
-  contentBox: {
-    borderRadius: 12,
+  cardTitle: {
+    fontFamily: Fonts?.serif,
+    fontSize: 17,
+    fontWeight: "600",
+  },
+  cardSub: {
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
+    marginTop: 2,
+  },
+  previewEnvelope: {
+    marginTop: 14,
     padding: 16,
+    borderRadius: 12,
     borderWidth: 1,
+    gap: 4,
   },
-  contentText: {
-    fontSize: 15,
-    lineHeight: 24,
-  },
-  infoRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 4,
-  },
-  infoLabel: {
-    fontSize: 14,
-  },
-  infoValue: {
-    fontSize: 14,
-    fontWeight: "600",
-    maxWidth: "60%",
-    textAlign: "right",
-  },
-  divider: {
-    height: 1,
-    marginVertical: 10,
-  },
-  channelBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  channelBadgeText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  eventItem: {
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 8,
-    borderWidth: 1,
-  },
-  eventHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  eventChannel: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  eventChannelText: {
+  previewLine: {
+    fontFamily: Fonts?.sans,
     fontSize: 13,
+  },
+  previewBodyText: {
+    fontFamily: Fonts?.serif,
+    fontSize: 15,
+    lineHeight: 23,
+  },
+  detailRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  detailLabel: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+  },
+  detailValue: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
     fontWeight: "600",
+    textAlign: "right",
+    flexShrink: 1,
+  },
+  detailDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 12,
+  },
+  eventRow: {
+    gap: 4,
+  },
+  eventTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   eventRecipient: {
-    fontSize: 12,
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    fontWeight: "600",
   },
-  eventBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  eventBadgeText: {
-    fontSize: 10,
-    fontWeight: "700",
+  eventStatus: {
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
+    fontWeight: "600",
   },
   eventError: {
-    fontSize: 12,
-    marginTop: 4,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
   },
   eventTime: {
-    fontSize: 11,
-    marginTop: 4,
+    fontFamily: Fonts?.sans,
+    fontSize: 12,
   },
   actionRow: {
     flexDirection: "row",
     gap: 12,
-    marginTop: 8,
-  },
-  editButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 12,
-  },
-  editButtonText: {
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  deleteButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 48,
-    gap: 8,
-    borderWidth: 1,
-    paddingVertical: 14,
-    borderRadius: 12,
-  },
-  deleteButtonText: {
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  errorTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    marginTop: 12,
-  },
-  errorSubtitle: {
-    fontSize: 13,
-    textAlign: "center",
     marginTop: 4,
   },
-  backButton: {
-    marginTop: 18,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  backButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  previewToggleHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  previewToggleLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
+  editBtn: {
     flex: 1,
-    marginRight: 8,
-  },
-  previewIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    minHeight: 52,
+    borderRadius: 14,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 8,
   },
-  previewSectionTitle: {
-    fontSize: 14,
-    fontWeight: "700",
+  editBtnText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 15,
+    fontWeight: "600",
   },
-  previewSectionSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  envelopeContainer: {
+  deleteBtn: {
+    flex: 1,
+    minHeight: 52,
     borderRadius: 14,
     borderWidth: 1,
-    padding: 16,
-    marginTop: 14,
-  },
-  envelopeHeader: {
-    borderBottomWidth: 1,
-    paddingBottom: 10,
-    marginBottom: 12,
-    gap: 6,
-  },
-  envelopeRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  envelopeLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    width: 55,
-  },
-  envelopeValue: {
-    fontSize: 12,
-    flex: 1,
-  },
-  envelopeNotice: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginBottom: 14,
-  },
-  envelopeNoticeText: {
-    fontSize: 12,
-    lineHeight: 16,
-    flex: 1,
-  },
-  envelopeBody: {
-    paddingVertical: 8,
-  },
-  envelopeBodyTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    marginBottom: 8,
-  },
-  envelopeBodyContent: {
-    fontSize: 14,
-    lineHeight: 22,
-  },
-  envelopeFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    borderTopWidth: 1,
-    paddingTop: 10,
-    marginTop: 14,
+    justifyContent: "center",
+    gap: 8,
   },
-  envelopeFooterText: {
-    fontSize: 11,
-    lineHeight: 14,
+  deleteBtnText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 15,
+    fontWeight: "600",
   },
 });

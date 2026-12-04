@@ -1,11 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import React, { useMemo, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
-  Platform,
   RefreshControl,
   StyleSheet,
   Text,
@@ -14,240 +12,246 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { WaxSealMark } from "../../components/ArchivalMarks";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { VaultGuideModal } from "../../components/VaultGuideModal";
 import { VaultMessageCard } from "../../components/VaultMessageCard";
-import { useResponsive } from "../../hooks/useResponsive";
+import { Fonts } from "../../constants/theme";
 import { useTheme } from "../../hooks/use-theme-color";
 import { MessageItem, useDeleteMessage, useMessages } from "../../hooks/useMessages";
+import { useResponsive } from "../../hooks/useResponsive";
+import { LetterLocalMeta, letterMetaService } from "../../services/letterMetaService";
+import { useAuthStore } from "../../store/useAuthStore";
 
-type FilterTab = "ALL" | "ARMED" | "DISPATCHED";
+type FilterTab = "ALL" | "SEALED" | "DELIVERED";
 
-export default function MessagesScreen() {
-  const router = useRouter();
-  const { colors, isDark } = useTheme();
+export default function SealedLettersVaultScreen() {
+  const { colors, paperShadow } = useTheme();
   const { isWide, width } = useResponsive();
+  const router = useRouter();
+  const user = useAuthStore((s) => s.user);
 
-  // TanStack Query: Fetch messages (auto-cached and synchronized)
   const { data, isLoading, isRefetching, refetch } = useMessages(1, 50);
   const deleteMutation = useDeleteMessage();
 
+  const [metaMap, setMetaMap] = useState<Record<string, LetterLocalMeta>>({});
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [activeTab, setActiveTab] = useState<FilterTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [deleteError, setDeleteError] = useState("");
 
-  const rawMessages = data?.messages || [];
+  useFocusEffect(
+    useCallback(() => {
+      letterMetaService.getAll().then(setMetaMap);
+    }, []),
+  );
 
-  const pendingCount = useMemo(
-    () => rawMessages.filter((m) => m.status === "PENDING").length,
-    [rawMessages],
-  );
-  const sentCount = useMemo(
-    () => rawMessages.filter((m) => m.status === "SENT").length,
-    [rawMessages],
-  );
+  const rawMessages = useMemo(() => data?.messages ?? [], [data?.messages]);
 
   const filteredMessages = useMemo(() => {
-    return rawMessages.filter((item) => {
-      // Tab filter
-      if (activeTab === "ARMED" && item.status !== "PENDING") return false;
-      if (activeTab === "DISPATCHED" && item.status !== "SENT") return false;
+    let list = rawMessages;
 
-      // Search query
-      if (searchQuery.trim()) {
-        const query = searchQuery.trim().toLowerCase();
-        const titleMatch = (item.title || "").toLowerCase().includes(query);
-        const nameMatch = (item.recipientName || "").toLowerCase().includes(query);
-        const emailMatch = (item.recipientEmail || "").toLowerCase().includes(query);
-        const phoneMatch = (item.recipientPhone || "").toLowerCase().includes(query);
-        const contentMatch = (item.content || "").toLowerCase().includes(query);
-        return titleMatch || nameMatch || emailMatch || phoneMatch || contentMatch;
-      }
+    if (activeTab === "SEALED") {
+      list = list.filter((m) => m.status === "PENDING");
+    } else if (activeTab === "DELIVERED") {
+      list = list.filter((m) => m.status === "SENT" || m.status === "FAILED");
+    }
 
-      return true;
-    });
-  }, [rawMessages, activeTab, searchQuery]);
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter((m) => {
+        const tag = metaMap[String(m.id)]?.relationshipTag || "";
+        return (
+          (m.title && m.title.toLowerCase().includes(q)) ||
+          (m.recipientName && m.recipientName.toLowerCase().includes(q)) ||
+          (m.recipientEmail && m.recipientEmail.toLowerCase().includes(q)) ||
+          tag.toLowerCase().includes(q)
+        );
+      });
+    }
 
-  const performDelete = async (id: number) => {
+    return list;
+  }, [rawMessages, activeTab, searchQuery, metaMap]);
+
+  const confirmDelete = async () => {
+    if (deleteTargetId === null) return;
+    setDeleteError("");
+    const id = deleteTargetId;
     try {
       await deleteMutation.mutateAsync(id);
+      await letterMetaService.removeForMessage(String(id));
+      setMetaMap((prev) => {
+        const next = { ...prev };
+        delete next[String(id)];
+        return next;
+      });
       setDeleteTargetId(null);
     } catch (err: any) {
-      if (Platform.OS !== "web") {
-        Alert.alert("Delete Failed", err.message || "Failed to delete message");
-      }
+      setDeleteTargetId(null);
+      setDeleteError(err.message || "Could not remove this sealed letter.");
     }
   };
 
-  const renderHeader = () => (
-    <View style={styles.headerContainer}>
-      <View style={styles.headerTitleRow}>
-        <View>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Last Words Messages</Text>
-          <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-            {rawMessages.length} {rawMessages.length === 1 ? "message" : "messages"} sealed in vault
-          </Text>
-        </View>
-
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            style={[
-              styles.guideBtn,
-              { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
-            ]}
-            onPress={() => setShowGuideModal(true)}
-            activeOpacity={0.7}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Open Vault Guide & FAQ"
-          >
-            <Ionicons name="help-circle-outline" size={18} color={colors.textMuted} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.composeBtn, { backgroundColor: colors.primary }]}
-            onPress={() => router.push("/messages/create")}
-            activeOpacity={0.8}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Compose new message"
-          >
-            <Ionicons name="add" size={18} color={isDark ? "#080C14" : "#FFFFFF"} />
-            <Text style={[styles.composeBtnText, { color: isDark ? "#080C14" : "#FFFFFF" }]}>Compose</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Search Input Bar */}
-      <View
-        style={[
-          styles.searchBar,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        <Ionicons name="search-outline" size={18} color={colors.textSubtle} />
-        <TextInput
-          style={[styles.searchInput, { color: colors.text }]}
-          placeholder="Search by title, recipient, or address..."
-          placeholderTextColor={colors.textSubtle}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          returnKeyType="search"
-          clearButtonMode="while-editing"
-          accessibilityLabel="Search Vault Messages"
-        />
-        {searchQuery.length > 0 && (
-          <TouchableOpacity
-            onPress={() => setSearchQuery("")}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Clear Search Query"
-          >
-            <Ionicons name="close-circle" size={16} color={colors.textSubtle} />
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {/* Filter Segment Tabs */}
-      <View style={styles.filterRow}>
-        <TouchableOpacity
-          style={[
-            styles.filterTab,
-            {
-              backgroundColor: activeTab === "ALL" ? colors.primarySurface : colors.surfaceRaised,
-              borderColor: activeTab === "ALL" ? colors.primary : colors.border,
-            },
-          ]}
-          onPress={() => setActiveTab("ALL")}
-          activeOpacity={0.7}
-          accessible={true}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: activeTab === "ALL" }}
-        >
-          <Text
-            style={[
-              styles.filterTabText,
-              { color: activeTab === "ALL" ? colors.primary : colors.textMuted },
-            ]}
-          >
-            All ({rawMessages.length})
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.filterTab,
-            {
-              backgroundColor:
-                activeTab === "ARMED" ? colors.pulseEmeraldSurface : colors.surfaceRaised,
-              borderColor: activeTab === "ARMED" ? colors.pulseEmerald : colors.border,
-            },
-          ]}
-          onPress={() => setActiveTab("ARMED")}
-          activeOpacity={0.7}
-          accessible={true}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: activeTab === "ARMED" }}
-        >
-          <Text
-            style={[
-              styles.filterTabText,
-              { color: activeTab === "ARMED" ? colors.pulseEmerald : colors.textMuted },
-            ]}
-          >
-            Armed ({pendingCount})
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.filterTab,
-            {
-              backgroundColor:
-                activeTab === "DISPATCHED" ? colors.primarySurface : colors.surfaceRaised,
-              borderColor: activeTab === "DISPATCHED" ? colors.primary : colors.border,
-            },
-          ]}
-          onPress={() => setActiveTab("DISPATCHED")}
-          activeOpacity={0.7}
-          accessible={true}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: activeTab === "DISPATCHED" }}
-        >
-          <Text
-            style={[
-              styles.filterTabText,
-              { color: activeTab === "DISPATCHED" ? colors.primary : colors.textMuted },
-            ]}
-          >
-            Dispatched ({sentCount})
-          </Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
+  const sealedCount = rawMessages.filter((m) => m.status === "PENDING").length;
+  const deliveredCount = rawMessages.filter((m) => m.status !== "PENDING").length;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.headerShell, isWide && styles.headerShellWide]}>
+        <View style={styles.titleRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.screenTitle, { color: colors.text }]}>
+              Sealed Letters
+            </Text>
+            <Text style={[styles.screenSub, { color: colors.textMuted }]}>
+              {sealedCount} sealed · Encrypted until your pulse check-in lapses
+            </Text>
+          </View>
+
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={[
+                styles.iconBtn,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+              onPress={() => setShowGuideModal(true)}
+              activeOpacity={0.75}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Stewardship guide"
+            >
+              <Ionicons name="book-outline" size={19} color={colors.text} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.composeBtn, { backgroundColor: colors.primary }]}
+              onPress={() => router.push("/messages/create")}
+              activeOpacity={0.85}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Compose sealed letter"
+            >
+              <Ionicons name="add" size={19} color={colors.onPrimary} />
+              <Text style={[styles.composeBtnText, { color: colors.onPrimary }]}>
+                New Letter
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Quiet Search Field */}
+        <View
+          style={[
+            styles.searchField,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Ionicons name="search-outline" size={18} color={colors.textSubtle} />
+          <TextInput
+            style={[styles.searchInput, { color: colors.text }]}
+            placeholder="Search recipient, subject, or relationship tag…"
+            placeholderTextColor={colors.textSubtle}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel="Search sealed letters"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              style={styles.clearBtn}
+              onPress={() => setSearchQuery("")}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={colors.textSubtle} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Filter Tabs */}
+        <View
+          style={[
+            styles.filterBar,
+            { backgroundColor: colors.surfaceRaised, borderColor: colors.borderSubtle },
+          ]}
+        >
+          {(
+            [
+              { key: "ALL", label: `All (${rawMessages.length})` },
+              { key: "SEALED", label: `Sealed (${sealedCount})` },
+              { key: "DELIVERED", label: `Dispatched (${deliveredCount})` },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <TouchableOpacity
+                key={tab.key}
+                style={[
+                  styles.filterChip,
+                  active && {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                  },
+                ]}
+                onPress={() => setActiveTab(tab.key)}
+                activeOpacity={0.75}
+                accessible={true}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: active ? colors.text : colors.textMuted },
+                    active && { fontWeight: "700" },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {deleteError ? (
+          <View
+            style={[
+              styles.errorBanner,
+              { backgroundColor: colors.dangerSurface, borderColor: colors.dangerBorder },
+            ]}
+          >
+            <Ionicons name="alert-circle-outline" size={16} color={colors.danger} />
+            <Text style={[styles.errorBannerText, { color: colors.danger }]}>
+              {deleteError}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
       {isLoading ? (
-        <View style={styles.centerContainer}>
+        <View style={styles.loadingState}>
           <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+            Gathering sealed envelopes…
+          </Text>
         </View>
       ) : (
-        <FlatList
+        <FlatList<MessageItem>
           data={filteredMessages}
-          keyExtractor={(item) => item.id.toString()}
-          ListHeaderComponent={renderHeader}
+          keyExtractor={(item) => String(item.id)}
           renderItem={({ item }) => (
             <VaultMessageCard
               item={item}
+              relationshipTag={metaMap[String(item.id)]?.relationshipTag}
+              defaultThresholdDays={user?.defaultTriggerAfterDays || 30}
               onPress={() => router.push(`/messages/${item.id}`)}
               onEdit={() => router.push(`/messages/${item.id}/edit`)}
               onDelete={() => setDeleteTargetId(item.id)}
@@ -263,124 +267,106 @@ export default function MessagesScreen() {
               refreshing={isRefetching}
               onRefresh={() => {
                 refetch();
+                letterMetaService.getAll().then(setMetaMap);
               }}
               tintColor={colors.primary}
             />
           }
           ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <View
-                style={[
-                  styles.emptyIconBox,
-                  { backgroundColor: colors.primarySurface, borderColor: colors.primaryBorder },
-                ]}
-              >
-                <Ionicons name="mail-open-outline" size={40} color={colors.primary} />
-              </View>
+            <View
+              style={[
+                styles.emptyCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+                paperShadow,
+              ]}
+            >
+              <WaxSealMark
+                size={52}
+                fill={colors.gold}
+                stroke={colors.goldBorder}
+                innerColor="#FFFDF8"
+              />
               <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                {searchQuery ? "No Matching Messages Found" : "No Messages Armed Yet"}
+                {searchQuery ? "No Matching Letters" : "Your Vault Holds No Letters Yet"}
               </Text>
-              <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+              <Text style={[styles.emptyDesc, { color: colors.textMuted }]}>
                 {searchQuery
-                  ? "Try checking for typos or searching a different recipient or keyword."
-                  : "Compose a confidential message, credential instructions, or personal farewell. Recipients are never notified until your inactivity switch triggers."}
+                  ? "Try clearing your search or switching tabs above."
+                  : "Write confidential notes, practical instructions, or personal keepsakes for loved ones. Every letter remains sealed and encrypted unless your check-in cadence lapses."}
               </Text>
-              <View style={styles.emptyActions}>
-                {searchQuery ? (
+
+              {searchQuery ? (
+                <TouchableOpacity
+                  style={[styles.primaryEmptyBtn, { backgroundColor: colors.primary }]}
+                  onPress={() => setSearchQuery("")}
+                  activeOpacity={0.85}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <Text style={[styles.primaryEmptyBtnText, { color: colors.onPrimary }]}>
+                    Clear Search
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.emptyActionsRow}>
                   <TouchableOpacity
-                    style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
-                    onPress={() => setSearchQuery("")}
+                    style={[styles.primaryEmptyBtn, { backgroundColor: colors.primary }]}
+                    onPress={() => router.push("/messages/create")}
+                    activeOpacity={0.85}
                     accessible={true}
                     accessibilityRole="button"
-                    accessibilityLabel="Clear Search"
-                    activeOpacity={0.8}
+                    accessibilityLabel="Compose your first sealed letter"
                   >
-                    <Text style={[styles.emptyBtnText, { color: isDark ? "#080C14" : "#FFFFFF" }]}>
-                      Clear Search
+                    <Text style={[styles.primaryEmptyBtnText, { color: colors.onPrimary }]}>
+                      Compose First Letter
                     </Text>
                   </TouchableOpacity>
-                ) : (
-                  <>
-                    <TouchableOpacity
-                      style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
-                      onPress={() => router.push("/messages/create")}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityLabel="Arm Your First Message"
-                      activeOpacity={0.8}
-                    >
-                      <Text style={[styles.emptyBtnText, { color: isDark ? "#080C14" : "#FFFFFF" }]}>
-                        Arm Your First Message
-                      </Text>
-                    </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={[
-                        styles.emptySecondaryBtn,
-                        { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
-                      ]}
-                      onPress={() => setShowGuideModal(true)}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityLabel="Learn How It Works"
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="help-circle-outline" size={16} color={colors.textMuted} />
-                      <Text style={[styles.emptySecondaryBtnText, { color: colors.text }]}>
-                        Learn How It Works
-                      </Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-              </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.secondaryEmptyBtn,
+                      { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
+                    ]}
+                    onPress={() => setShowGuideModal(true)}
+                    activeOpacity={0.75}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="How stewardship works"
+                  >
+                    <Text style={[styles.secondaryEmptyBtnText, { color: colors.text }]}>
+                      How It Works
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           }
+          showsVerticalScrollIndicator={false}
         />
       )}
 
-      {/* Floating Action Button */}
-      <TouchableOpacity
-        style={[
-          styles.fab,
-          { backgroundColor: colors.primary, shadowColor: colors.primary },
-          isWide && {
-            right: Math.max(24, (width - 820) / 2 + 16),
-            bottom: 32,
-          },
-        ]}
-        onPress={() => router.push("/messages/create")}
-        activeOpacity={0.85}
-        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="Compose new message"
-      >
-        <Ionicons name="add" size={28} color={isDark ? "#080C14" : "#FFFFFF"} />
-      </TouchableOpacity>
-
-      {/* Cross-Platform Custom Delete Confirmation Modal */}
+      {/* Confirm Removal Modal */}
       <ConfirmModal
         visible={deleteTargetId !== null}
-        title="Delete Last Words Message"
-        message="Are you sure you want to permanently delete this message? It will be removed from your scheduled switch and cannot be recovered."
-        confirmText="Delete Message"
-        cancelText="Cancel"
+        title="Remove Sealed Letter?"
+        message="This letter will be permanently removed from your encrypted vault and will never be delivered."
+        confirmText="Remove Letter"
+        cancelText="Keep Sealed"
         isDestructive={true}
         isLoading={deleteMutation.isPending}
         iconName="trash-outline"
-        onConfirm={async () => {
-          if (deleteTargetId !== null) {
-            await performDelete(deleteTargetId);
-          }
-        }}
+        onConfirm={confirmDelete}
         onCancel={() => setDeleteTargetId(null)}
       />
 
-      {/* Vault Guide & FAQ Modal */}
       <VaultGuideModal
         visible={showGuideModal}
         onClose={() => setShowGuideModal(false)}
       />
+
+      {/* Keep reference to viewport width consistent for future grid expansion */}
+      {width < 0 ? null : null}
     </SafeAreaView>
   );
 }
@@ -389,168 +375,190 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  centerContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
+  headerShell: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 10,
+    gap: 12,
   },
-  listContent: {
-    padding: 16,
-    paddingBottom: 90,
-  },
-  listContentWide: {
-    maxWidth: 820,
+  headerShellWide: {
+    maxWidth: 840,
     width: "100%",
     alignSelf: "center",
     paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 110,
+    paddingTop: 22,
   },
-  headerContainer: {
-    marginBottom: 16,
-  },
-  headerTitleRow: {
+  titleRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  screenTitle: {
+    fontFamily: Fonts?.serif,
+    fontSize: 27,
+    fontWeight: "600",
+    lineHeight: 32,
+  },
+  screenSub: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13,
+    marginTop: 2,
   },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-  guideBtn: {
+  iconBtn: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 22,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    letterSpacing: -0.3,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
-    fontWeight: "500",
   },
   composeBtn: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
+    gap: 6,
     minHeight: 44,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingHorizontal: 15,
+    borderRadius: 22,
   },
   composeBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    fontWeight: "600",
   },
-  searchBar: {
+  searchField: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    borderWidth: 1.2,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 12,
+    minHeight: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingLeft: 14,
+    paddingRight: 8,
+    gap: 10,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
-    padding: 0,
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
+    paddingVertical: 10,
   },
-  filterRow: {
+  clearBtn: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  filterBar: {
     flexDirection: "row",
-    gap: 8,
+    padding: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 4,
   },
-  filterTab: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+  filterChip: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  filterChipText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13,
+    fontWeight: "500",
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
     borderRadius: 12,
     borderWidth: 1,
   },
-  filterTabText: {
-    fontSize: 12,
-    fontWeight: "700",
+  errorBannerText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13,
+    flex: 1,
   },
-  emptyContainer: {
+  loadingState: {
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 60,
+    gap: 12,
   },
-  emptyIconBox: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    alignItems: "center",
-    justifyContent: "center",
+  loadingText: {
+    fontFamily: Fonts?.serif,
+    fontSize: 16,
+  },
+  listContent: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 120,
+  },
+  listContentWide: {
+    maxWidth: 840,
+    width: "100%",
+    alignSelf: "center",
+    paddingHorizontal: 24,
+  },
+  emptyCard: {
+    borderRadius: 20,
     borderWidth: 1,
-    marginBottom: 16,
+    padding: 28,
+    alignItems: "center",
+    marginTop: 14,
   },
   emptyTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-  },
-  emptySubtitle: {
-    fontSize: 13,
+    fontFamily: Fonts?.serif,
+    fontSize: 21,
+    fontWeight: "600",
+    marginTop: 16,
     textAlign: "center",
-    marginTop: 6,
-    paddingHorizontal: 30,
-    lineHeight: 18,
   },
-  emptyBtn: {
-    minHeight: 48,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  emptyBtnText: {
+  emptyDesc: {
+    fontFamily: Fonts?.sans,
     fontSize: 14,
-    fontWeight: "700",
+    lineHeight: 21,
+    textAlign: "center",
+    marginTop: 8,
+    maxWidth: 420,
   },
-  emptySecondaryBtn: {
-    minHeight: 44,
+  emptyActionsRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "center",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
+    gap: 10,
+    marginTop: 22,
   },
-  emptySecondaryBtnText: {
-    fontSize: 13,
+  primaryEmptyBtn: {
+    minHeight: 48,
+    paddingHorizontal: 22,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  primaryEmptyBtnText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
     fontWeight: "600",
   },
-  emptyActions: {
-    marginTop: 20,
-    gap: 10,
-    width: "100%",
-    maxWidth: 280,
-  },
-  fab: {
-    position: "absolute",
-    right: 20,
-    bottom: 24,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+  secondaryEmptyBtn: {
+    minHeight: 48,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 6,
+  },
+  secondaryEmptyBtnText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 14.5,
+    fontWeight: "600",
   },
 });

@@ -3,7 +3,6 @@ import React, { useState } from "react";
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { Fonts } from "../constants/theme";
 import { useTheme } from "../hooks/use-theme-color";
 
 export interface SecurityAuthModalProps {
@@ -26,15 +26,15 @@ export interface SecurityAuthModalProps {
 
 export function SecurityAuthModal({
   visible,
-  title = "Security Verification",
-  description = "Authentication is required to disable biometric pulse check-in. Please confirm your identity with your account password or biometric verification.",
+  title = "Verify Your Identity",
+  description = "Confirm your password or biometric verification before relaxing biometric pulse protection.",
   biometricType = "Face ID",
   hasBiometrics = true,
   onRetryBiometrics,
   onVerifyPassword,
   onCancel,
 }: SecurityAuthModalProps) {
-  const { colors } = useTheme();
+  const { colors, paperShadow } = useTheme();
 
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -90,10 +90,10 @@ export function SecurityAuthModal({
               backgroundColor: colors.surface,
               borderColor: colors.border,
             },
+            paperShadow,
           ]}
           onPress={(e) => e.stopPropagation()}
         >
-          {/* Security Shield Badge */}
           <View
             style={[
               styles.iconBadge,
@@ -103,16 +103,14 @@ export function SecurityAuthModal({
               },
             ]}
           >
-            <Ionicons name="shield-checkmark" size={30} color={colors.primary} />
+            <Ionicons name="shield-checkmark-outline" size={26} color={colors.primary} />
           </View>
 
-          {/* Title & Description */}
           <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
           <Text style={[styles.description, { color: colors.textMuted }]}>
             {description}
           </Text>
 
-          {/* Error Message */}
           {errorText ? (
             <View
               style={[
@@ -128,7 +126,6 @@ export function SecurityAuthModal({
             </View>
           ) : null}
 
-          {/* Password Input */}
           <View style={styles.inputWrap}>
             <TextInput
               style={[
@@ -139,8 +136,8 @@ export function SecurityAuthModal({
                   color: colors.text,
                 },
               ]}
-              placeholder="Enter your account password"
-              placeholderTextColor={colors.textMuted}
+              placeholder="Account password"
+              placeholderTextColor={colors.textSubtle}
               secureTextEntry={!showPassword}
               value={password}
               onChangeText={(text) => {
@@ -150,12 +147,14 @@ export function SecurityAuthModal({
               autoCapitalize="none"
               autoCorrect={false}
               editable={!isVerifying}
+              returnKeyType="done"
+              onSubmitEditing={handleVerify}
+              accessibilityLabel="Account password"
             />
             <TouchableOpacity
               style={styles.eyeIcon}
               onPress={() => setShowPassword((prev) => !prev)}
               activeOpacity={0.7}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={showPassword ? "Hide password" : "Show password"}
@@ -168,14 +167,13 @@ export function SecurityAuthModal({
             </TouchableOpacity>
           </View>
 
-          {/* Biometric Retry Button */}
           {hasBiometrics && onRetryBiometrics ? (
             <TouchableOpacity
               style={[
                 styles.retryBiometricBtn,
                 {
-                  borderColor: colors.pulseEmerald,
-                  backgroundColor: colors.pulseEmeraldSurface,
+                  borderColor: colors.primaryBorder,
+                  backgroundColor: colors.primarySurface,
                 },
               ]}
               onPress={async () => {
@@ -191,55 +189,51 @@ export function SecurityAuthModal({
               <Ionicons
                 name={biometricType === "Face ID" ? "scan-outline" : "finger-print-outline"}
                 size={18}
-                color={colors.pulseEmerald}
+                color={colors.primary}
               />
-              <Text style={[styles.retryBiometricText, { color: colors.pulseEmerald }]}>
+              <Text style={[styles.retryBiometricText, { color: colors.primary }]}>
                 Try {biometricType} Again
               </Text>
             </TouchableOpacity>
           ) : null}
 
-          {/* Action Buttons */}
           <View style={styles.buttonRow}>
             <TouchableOpacity
               style={[
                 styles.button,
-                styles.cancelButton,
                 {
                   backgroundColor: colors.surfaceRaised,
                   borderColor: colors.border,
+                  borderWidth: 1,
                 },
               ]}
               onPress={handleClose}
               disabled={isVerifying}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Cancel"
             >
-              <Text style={[styles.cancelButtonText, { color: colors.text }]}>Cancel</Text>
+              <Text style={[styles.buttonText, { color: colors.text }]}>Cancel</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
                 styles.button,
-                {
-                  backgroundColor: colors.primary,
-                },
-                isVerifying && styles.buttonDisabled,
+                { backgroundColor: colors.primary },
+                isVerifying && { opacity: 0.7 },
               ]}
               onPress={handleVerify}
               disabled={isVerifying}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Verify and Disable"
-              accessibilityState={{ disabled: isVerifying, busy: isVerifying }}
+              accessibilityLabel="Verify password"
             >
               {isVerifying ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={colors.onPrimary} size="small" />
               ) : (
-                <Text style={styles.confirmButtonText}>Verify & Disable</Text>
+                <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Verify</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -252,85 +246,76 @@ export function SecurityAuthModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.7)",
+    backgroundColor: "rgba(25, 22, 18, 0.56)",
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
-    ...Platform.select({
-      web: {
-        backdropFilter: "blur(6px)",
-      },
-    }),
   },
   modalContainer: {
     width: "100%",
     maxWidth: 420,
-    borderRadius: 22,
+    borderRadius: 20,
+    borderWidth: 1,
     padding: 24,
-    borderWidth: 1.2,
     alignItems: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.4,
-    shadowRadius: 24,
-    elevation: 12,
   },
   iconBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1.5,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: 14,
   },
   title: {
-    fontSize: 20,
-    fontWeight: "700",
+    fontFamily: Fonts?.serif,
+    fontSize: 21,
+    fontWeight: "600",
     textAlign: "center",
     marginBottom: 8,
   },
   description: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    lineHeight: 20,
     textAlign: "center",
     marginBottom: 18,
-    paddingHorizontal: 6,
   },
   errorBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
     width: "100%",
-    marginBottom: 14,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 12,
   },
   errorText: {
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: Fonts?.sans,
+    fontSize: 13,
     flex: 1,
   },
   inputWrap: {
     width: "100%",
     position: "relative",
-    marginBottom: 14,
+    marginBottom: 12,
   },
   input: {
     width: "100%",
-    borderWidth: 1.2,
+    minHeight: 48,
     borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    paddingRight: 44,
+    borderWidth: 1,
+    paddingLeft: 14,
+    paddingRight: 46,
+    fontFamily: Fonts?.sans,
     fontSize: 15,
   },
   eyeIcon: {
     position: "absolute",
     right: 4,
-    top: 4,
+    top: 2,
     width: 44,
     height: 44,
     alignItems: "center",
@@ -341,45 +326,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    borderWidth: 1.2,
-    borderRadius: 12,
-    minHeight: 44,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
     width: "100%",
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
     marginBottom: 14,
   },
   retryBiometricText: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    fontWeight: "600",
   },
   buttonRow: {
     flexDirection: "row",
-    gap: 12,
     width: "100%",
+    gap: 12,
     marginTop: 4,
   },
   button: {
     flex: 1,
     minHeight: 48,
-    paddingVertical: 13,
     borderRadius: 12,
-    alignItems: "center",
     justifyContent: "center",
+    alignItems: "center",
   },
-  cancelButton: {
-    borderWidth: 1,
-  },
-  cancelButtonText: {
+  buttonText: {
+    fontFamily: Fonts?.sans,
     fontSize: 14,
     fontWeight: "600",
-  },
-  confirmButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  buttonDisabled: {
-    opacity: 0.6,
   },
 });

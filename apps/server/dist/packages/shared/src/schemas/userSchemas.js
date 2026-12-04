@@ -5,7 +5,11 @@ const zod_1 = require("zod");
 const authSchemas_1 = require("./authSchemas");
 exports.userDefaultTriggerUpdateSchema = zod_1.z
     .object({
-    defaultTriggerAfterDays: zod_1.z.number().int().positive("Default trigger days must be a positive integer"),
+    defaultTriggerAfterDays: zod_1.z
+        .number()
+        .int()
+        .min(1, "Default trigger days must be at least 1")
+        .max(3650, "Default trigger days cannot exceed 3650"),
 })
     .strict();
 exports.updateUserProfileSchema = zod_1.z
@@ -13,7 +17,7 @@ exports.updateUserProfileSchema = zod_1.z
     name: zod_1.z.string().min(2).max(50).optional(),
     email: zod_1.z.string().email().optional(),
     phoneNumber: zod_1.z.string().regex(authSchemas_1.phoneRegex, "Phone number must be in E.164 format").optional(),
-    defaultTriggerAfterDays: zod_1.z.number().int().positive().optional(),
+    defaultTriggerAfterDays: zod_1.z.number().int().min(1).max(3650).optional(),
 })
     .strict();
 exports.registerPushTokenSchema = zod_1.z

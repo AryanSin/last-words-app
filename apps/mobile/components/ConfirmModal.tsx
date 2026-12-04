@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { Fonts } from "../constants/theme";
 import { useTheme } from "../hooks/use-theme-color";
 
 export interface ConfirmModalProps {
@@ -37,12 +38,15 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
-  const { colors } = useTheme();
+  const { colors, paperShadow } = useTheme();
 
   if (!visible) return null;
 
   const accentColor = isDestructive ? colors.danger : colors.primary;
   const accentSurface = isDestructive ? colors.dangerSurface : colors.primarySurface;
+  const accentBorder = isDestructive ? colors.dangerBorder : colors.primaryBorder;
+  const buttonFill = isDestructive ? colors.danger : colors.primary;
+  const buttonText = isDestructive ? colors.onDanger : colors.onPrimary;
 
   return (
     <Modal
@@ -61,71 +65,62 @@ export function ConfirmModal({
               backgroundColor: colors.surface,
               borderColor: colors.border,
             },
+            paperShadow,
           ]}
           onPress={(e) => e.stopPropagation()}
         >
-          {/* Icon Badge */}
           <View
             style={[
               styles.iconBadge,
               {
                 backgroundColor: accentSurface,
-                borderColor: isDestructive ? colors.dangerBorder : colors.primaryBorder,
+                borderColor: accentBorder,
               },
             ]}
           >
-            <Ionicons name={iconName} size={28} color={accentColor} />
+            <Ionicons name={iconName} size={24} color={accentColor} />
           </View>
 
-          {/* Title */}
           <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
-
-          {/* Description */}
           <Text style={[styles.message, { color: colors.textMuted }]}>{message}</Text>
 
-          {/* Action Buttons */}
           <View style={styles.buttonRow}>
             <TouchableOpacity
               style={[
                 styles.button,
-                styles.cancelButton,
                 {
                   backgroundColor: colors.surfaceRaised,
                   borderColor: colors.border,
+                  borderWidth: 1,
                 },
               ]}
               onPress={onCancel}
               disabled={isLoading}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={cancelText}
             >
-              <Text style={[styles.cancelButtonText, { color: colors.text }]}>
-                {cancelText}
-              </Text>
+              <Text style={[styles.buttonText, { color: colors.text }]}>{cancelText}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
                 styles.button,
-                {
-                  backgroundColor: accentColor,
-                },
-                isLoading && styles.buttonDisabled,
+                { backgroundColor: buttonFill },
+                isLoading && { opacity: 0.7 },
               ]}
               onPress={onConfirm}
               disabled={isLoading}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={confirmText}
-              accessibilityState={{ disabled: isLoading, busy: isLoading }}
             >
               {isLoading ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={buttonText} size="small" />
               ) : (
-                <Text style={styles.confirmButtonText}>{confirmText}</Text>
+                <Text style={[styles.buttonText, { color: buttonText }]}>{confirmText}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -138,77 +133,59 @@ export function ConfirmModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.65)",
+    backgroundColor: "rgba(25, 22, 18, 0.54)",
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
-    ...Platform.select({
-      web: {
-        backdropFilter: "blur(4px)",
-      },
-    }),
   },
   modalContainer: {
     width: "100%",
-    maxWidth: 420,
+    maxWidth: 400,
     borderRadius: 20,
-    padding: 24,
     borderWidth: 1,
+    padding: 24,
     alignItems: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    elevation: 10,
+    ...(Platform.OS === "web" ? { backdropFilter: "blur(8px)" as any } : {}),
   },
   iconBadge: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     borderWidth: 1,
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 16,
   },
   title: {
-    fontSize: 20,
-    fontWeight: "700",
+    fontFamily: Fonts?.serif,
+    fontSize: 21,
+    fontWeight: "600",
     textAlign: "center",
     marginBottom: 8,
   },
   message: {
+    fontFamily: Fonts?.sans,
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 21,
     textAlign: "center",
     marginBottom: 24,
-    paddingHorizontal: 8,
   },
   buttonRow: {
     flexDirection: "row",
-    gap: 12,
     width: "100%",
+    gap: 12,
   },
   button: {
     flex: 1,
     minHeight: 48,
-    paddingVertical: 14,
     borderRadius: 12,
-    alignItems: "center",
     justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 14,
   },
-  cancelButton: {
-    borderWidth: 1,
-  },
-  cancelButtonText: {
-    fontSize: 15,
+  buttonText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 14,
     fontWeight: "600",
-  },
-  confirmButtonText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  buttonDisabled: {
-    opacity: 0.6,
   },
 });

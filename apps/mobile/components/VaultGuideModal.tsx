@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import {
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { Fonts } from "../constants/theme";
 import { useTheme } from "../hooks/use-theme-color";
 
 export interface VaultGuideModalProps {
@@ -25,39 +25,39 @@ interface GuideItem {
 
 const GUIDE_ITEMS: GuideItem[] = [
   {
-    iconName: "shield-checkmark-outline",
-    question: "Are recipients notified when I write or arm a message?",
+    iconName: "lock-closed-outline",
+    question: "Are recipients notified when I seal a letter?",
     answer:
-      "No. All messages are encrypted at rest and held strictly confidential. Designated recipients are never alerted or contacted until your switch triggers.",
+      "Never. Your letters stay sealed and AES-256-GCM encrypted in your vault. Designated recipients are only contacted if your check-in cadence elapses without renewal.",
   },
   {
     iconName: "time-outline",
-    question: "What if I travel off-grid, lose my phone, or fall ill?",
+    question: "What happens if I am traveling or offline?",
     answer:
-      "You are protected by our Inactivity Safety Net. The system sends multiple advance warnings at 14 days, 7 days, and 24 hours prior to release. Any check-in from your device immediately resets the countdown.",
+      "Before anything is sent, Last Words sends calm reminder emails at 14 days, 7 days, and 24 hours prior to release. One check-in immediately resets your full schedule.",
   },
   {
     iconName: "finger-print-outline",
-    question: "How does the Life Pulse check-in work?",
+    question: "How does Life Pulse confirmation work?",
     answer:
-      "A single tap on 'Confirm Life Pulse' authenticates your identity with Face ID, Touch ID, or fingerprint verification and resets your timer in under two seconds.",
+      "Tapping \"I'm Here · Confirm Pulse\" verifies your biometrics (if enabled) and renews your check-in timestamp in a moment.",
   },
   {
     iconName: "create-outline",
-    question: "Can I update or delete a message after arming it?",
+    question: "Can I revise or unseal a pending letter later?",
     answer:
-      "Yes. As long as a message is pending, you can edit its content, change the recipient, switch delivery channels, or delete it permanently at any time.",
+      "Yes. While a letter remains sealed and pending, you may read, edit its message, change the recipient, adjust its custom delay rule, or remove it permanently.",
   },
   {
-    iconName: "mail-unread-outline",
-    question: "What will recipients receive upon dispatch?",
+    iconName: "mail-outline",
+    question: "How does delivery arrive for loved ones?",
     answer:
-      "Recipients receive a dignified notice via Email containing your message title, your authored instructions or farewell, and a cryptographic verification timestamp.",
+      "Recipients receive a quiet, verified Email carrying your subject line, your full letter, and an archival verification timestamp.",
   },
 ];
 
 export function VaultGuideModal({ visible, onClose }: VaultGuideModalProps) {
-  const { colors } = useTheme();
+  const { colors, paperShadow } = useTheme();
 
   if (!visible) return null;
 
@@ -78,11 +78,11 @@ export function VaultGuideModal({ visible, onClose }: VaultGuideModalProps) {
               backgroundColor: colors.surface,
               borderColor: colors.border,
             },
+            paperShadow,
           ]}
           onPress={(e) => e.stopPropagation()}
         >
-          {/* Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
             <View style={styles.headerLeft}>
               <View
                 style={[
@@ -93,71 +93,70 @@ export function VaultGuideModal({ visible, onClose }: VaultGuideModalProps) {
                   },
                 ]}
               >
-                <Ionicons name="help-buoy-outline" size={22} color={colors.primary} />
+                <Ionicons name="book-outline" size={20} color={colors.primary} />
               </View>
-              <View>
-                <Text style={[styles.title, { color: colors.text }]}>Vault Guide & FAQ</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.title, { color: colors.text }]}>Stewardship Guide</Text>
                 <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-                  How Last Words protects you & your messages
+                  How your sealed letters stay protected
                 </Text>
               </View>
             </View>
             <TouchableOpacity
-              style={styles.closeBtn}
+              style={[styles.closeIconBtn, { backgroundColor: colors.surfaceRaised }]}
               onPress={onClose}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              activeOpacity={0.75}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Close Vault Guide"
+              accessibilityLabel="Close guide"
             >
-              <Ionicons name="close" size={22} color={colors.textMuted} />
+              <Ionicons name="close" size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
 
-          {/* Guide Q&A Items */}
           <ScrollView
-            style={styles.scrollList}
+            style={styles.scrollBody}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {GUIDE_ITEMS.map((item, idx) => (
+            {GUIDE_ITEMS.map((item, index) => (
               <View
-                key={idx}
+                key={item.question}
                 style={[
-                  styles.faqCard,
-                  {
-                    backgroundColor: colors.inputBackground,
-                    borderColor: colors.borderSubtle,
+                  styles.guideRow,
+                  index < GUIDE_ITEMS.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: colors.borderSubtle,
+                    paddingBottom: 16,
+                    marginBottom: 16,
                   },
                 ]}
               >
-                <View style={styles.faqHeader}>
+                <View style={styles.questionRow}>
                   <Ionicons name={item.iconName} size={18} color={colors.primary} />
-                  <Text style={[styles.faqQuestion, { color: colors.text }]}>
+                  <Text style={[styles.questionText, { color: colors.text }]}>
                     {item.question}
                   </Text>
                 </View>
-                <Text style={[styles.faqAnswer, { color: colors.textMuted }]}>
+                <Text style={[styles.answerText, { color: colors.textMuted }]}>
                   {item.answer}
                 </Text>
               </View>
             ))}
           </ScrollView>
 
-          {/* Dismiss CTA */}
-          <TouchableOpacity
-            style={[
-              styles.dismissButton,
-              { backgroundColor: colors.primary },
-            ]}
-            onPress={onClose}
-            activeOpacity={0.8}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Close Vault Guide"
-          >
-            <Text style={styles.dismissButtonText}>Got It, Thanks</Text>
-          </TouchableOpacity>
+          <View style={[styles.footer, { borderTopColor: colors.borderSubtle }]}>
+            <TouchableOpacity
+              style={[styles.doneButton, { backgroundColor: colors.primary }]}
+              onPress={onClose}
+              activeOpacity={0.85}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Close Stewardship Guide"
+            >
+              <Text style={[styles.doneButtonText, { color: colors.onPrimary }]}>Close Guide</Text>
+            </TouchableOpacity>
+          </View>
         </Pressable>
       </Pressable>
     </Modal>
@@ -167,37 +166,27 @@ export function VaultGuideModal({ visible, onClose }: VaultGuideModalProps) {
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.72)",
+    backgroundColor: "rgba(25, 22, 18, 0.54)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
-    ...Platform.select({
-      web: {
-        backdropFilter: "blur(6px)",
-      },
-    }),
   },
   modalContainer: {
     width: "100%",
-    maxWidth: 480,
-    maxHeight: "82%",
-    borderRadius: 22,
-    padding: 20,
-    borderWidth: 1.2,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.4,
-    shadowRadius: 24,
-    elevation: 12,
+    maxWidth: 500,
+    maxHeight: "86%",
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: "hidden",
   },
   header: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(148, 163, 184, 0.15)",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
   },
   headerLeft: {
     flexDirection: "row",
@@ -214,58 +203,62 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   title: {
-    fontSize: 17,
-    fontWeight: "700",
+    fontFamily: Fonts?.serif,
+    fontSize: 19,
+    fontWeight: "600",
   },
   subtitle: {
-    fontSize: 12,
+    fontFamily: Fonts?.sans,
+    fontSize: 12.5,
     marginTop: 1,
   },
-  closeBtn: {
+  closeIconBtn: {
     width: 44,
     height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
-  scrollList: {
-    flexGrow: 0,
+  scrollBody: {
+    flexShrink: 1,
   },
   scrollContent: {
-    paddingVertical: 4,
-    gap: 12,
+    padding: 20,
   },
-  faqCard: {
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
+  guideRow: {
+    gap: 6,
   },
-  faqHeader: {
+  questionRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 8,
-    marginBottom: 6,
   },
-  faqQuestion: {
-    fontSize: 13,
-    fontWeight: "700",
+  questionText: {
+    fontFamily: Fonts?.serif,
+    fontSize: 16,
+    fontWeight: "600",
     flex: 1,
-    lineHeight: 18,
+    lineHeight: 22,
   },
-  faqAnswer: {
-    fontSize: 12,
-    lineHeight: 18,
-    marginLeft: 26,
+  answerText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 13.5,
+    lineHeight: 20,
+    paddingLeft: 26,
   },
-  dismissButton: {
+  footer: {
+    padding: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  doneButton: {
     minHeight: 48,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 16,
   },
-  dismissButtonText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
+  doneButtonText: {
+    fontFamily: Fonts?.sans,
+    fontSize: 14,
+    fontWeight: "600",
   },
 });

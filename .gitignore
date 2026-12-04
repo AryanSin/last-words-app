@@ -15,7 +15,11 @@ build/
 web-build/
 
 # Logs & Diagnostics
+logs/
+apps/server/logs/
 *.log
+*.pem
+*.key
 npm-debug.*
 yarn-debug.*
 yarn-error.*
