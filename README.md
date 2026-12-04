@@ -7,7 +7,7 @@ An automated dead man's switch, cryptographic vault, and scheduled Email deliver
 ## Live App & Downloads
 
 - **Web App:** [last-words-app-three.vercel.app](http://last-words-app-three.vercel.app/)
-- **Android APK:** [Download Release APK](https://github.com/AryanSin/last-words-app/releases/download/v1.0.3/app-release.apk) · [View Releases](https://github.com/AryanSin/last-words-app/releases)
+- **Android APK:** [Download Release APK](https://github.com/AryanSin/last-words-app/releases/download/v1.0.4/app-release.apk) · [View Releases](https://github.com/AryanSin/last-words-app/releases)
 
 ---
 
