@@ -32,8 +32,12 @@ interface ApiResponse<T = any> {
   errors?: any;
 }
 
-let isRefreshing = false;
-let refreshSubscribers: ((token: string | null) => void)[] = [];
+type RefreshResult = {
+  accessToken: string | null;
+  sessionInvalid: boolean;
+};
+
+let inFlightRefreshPromise: Promise<RefreshResult> | null = null;
 let sessionExpiredHandler: (() => void) | null = null;
 
 export const setOnSessionExpired = (handler: () => void) => {
@@ -47,13 +51,61 @@ const triggerSessionExpired = async () => {
   }
 };
 
-const onTokenRefreshed = (token: string | null) => {
-  refreshSubscribers.forEach((callback) => callback(token));
-  refreshSubscribers = [];
-};
+/**
+ * Single-flight refresh lock shared by 401 retries and background/proactive refreshes.
+ * Ensures concurrent callers never replay the same single-use refresh token.
+ */
+const performSingleFlightRefresh = async (): Promise<RefreshResult> => {
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
+  }
 
-const addRefreshSubscriber = (callback: (token: string | null) => void) => {
-  refreshSubscribers.push(callback);
+  inFlightRefreshPromise = (async (): Promise<RefreshResult> => {
+    const refreshToken = await tokenStorage.getRefreshToken();
+    if (!refreshToken) {
+      return { accessToken: null, sessionInvalid: true };
+    }
+
+    try {
+      const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-Platform": Platform.OS,
+        },
+        body: JSON.stringify({ refreshToken }),
+        signal: AbortSignal.timeout(5000),
+      });
+
+      const refreshJson: ApiResponse<{ accessToken: string; refreshToken: string }> =
+        await refreshResponse.json().catch(() => ({
+          status: "error",
+          message: "Failed to parse refresh response",
+        }));
+
+      if (refreshResponse.ok && refreshJson.data) {
+        const currentStoredRefresh = await tokenStorage.getRefreshToken();
+        if (currentStoredRefresh !== refreshToken) {
+          return { accessToken: null, sessionInvalid: false };
+        }
+        const { accessToken: newAccess, refreshToken: newRefresh } = refreshJson.data;
+        await tokenStorage.saveAuthSession(newAccess, newRefresh);
+        return { accessToken: newAccess, sessionInvalid: false };
+      }
+
+      const sessionInvalid =
+        refreshResponse.status === 400 ||
+        refreshResponse.status === 401 ||
+        refreshResponse.status === 403;
+      return { accessToken: null, sessionInvalid };
+    } catch {
+      return { accessToken: null, sessionInvalid: false };
+    }
+  })().finally(() => {
+    inFlightRefreshPromise = null;
+  });
+
+  return inFlightRefreshPromise;
 };
 
 export const apiRequest = async <T = any>(
@@ -94,59 +146,23 @@ export const apiRequest = async <T = any>(
     endpoint !== "/auth/refresh" &&
     endpoint !== "/auth/logout"
   ) {
-    const refreshToken = await tokenStorage.getRefreshToken();
-    if (!refreshToken) {
+    // Another in-flight request may have already rotated the tokens while this request was running
+    const latestAccessToken = await tokenStorage.getAccessToken();
+    if (latestAccessToken && latestAccessToken !== accessToken) {
+      return apiRequest<T>(endpoint, options, true);
+    }
+
+    const result = await performSingleFlightRefresh();
+    if (result.accessToken) {
+      return apiRequest<T>(endpoint, options, true);
+    }
+
+    if (result.sessionInvalid) {
       await triggerSessionExpired();
       throw new Error("Session expired. Automatically signing out...");
     }
 
-    if (!isRefreshing) {
-      isRefreshing = true;
-      try {
-        const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Client-Platform": Platform.OS,
-          },
-          body: JSON.stringify({ refreshToken }),
-          signal: AbortSignal.timeout(5000),
-        });
-
-        const refreshJson: ApiResponse<{ accessToken: string; refreshToken: string }> =
-          await refreshResponse.json();
-
-        if (refreshResponse.ok && refreshJson.data) {
-          const { accessToken: newAccess, refreshToken: newRefresh } = refreshJson.data;
-          await tokenStorage.setAccessToken(newAccess);
-          await tokenStorage.setRefreshToken(newRefresh);
-          isRefreshing = false;
-          onTokenRefreshed(newAccess);
-        } else {
-          isRefreshing = false;
-          onTokenRefreshed(null);
-          await triggerSessionExpired();
-          throw new Error("Session expired. Automatically signing out...");
-        }
-      } catch (err) {
-        isRefreshing = false;
-        onTokenRefreshed(null);
-        await triggerSessionExpired();
-        throw err;
-      }
-    }
-
-    // Wait for ongoing refresh to complete
-    const retryToken = await new Promise<string | null>((resolve) => {
-      addRefreshSubscriber((token) => resolve(token));
-    });
-
-    if (retryToken) {
-      return apiRequest<T>(endpoint, options, true);
-    } else {
-      await triggerSessionExpired();
-      throw new Error("Authentication failed after token refresh");
-    }
+    throw new Error("Unable to refresh session. Please check your connection and try again.");
   }
 
   if (!response.ok) {
@@ -221,32 +237,14 @@ export const api = {
     },
 
     async refreshTokensSilently(): Promise<boolean> {
-      const refreshToken = await tokenStorage.getRefreshToken();
-      if (!refreshToken) return false;
-
-      try {
-        const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Client-Platform": Platform.OS,
-          },
-          body: JSON.stringify({ refreshToken }),
-          signal: AbortSignal.timeout(5000),
-        });
-
-        const refreshJson: ApiResponse<{ accessToken: string; refreshToken: string }> =
-          await refreshResponse.json();
-
-        if (refreshResponse.ok && refreshJson.data) {
-          await tokenStorage.setAccessToken(refreshJson.data.accessToken);
-          await tokenStorage.setRefreshToken(refreshJson.data.refreshToken);
-          return true;
-        }
-        return false;
-      } catch {
-        return false;
+      const result = await performSingleFlightRefresh();
+      if (result.accessToken) {
+        return true;
       }
+      if (result.sessionInvalid) {
+        await triggerSessionExpired();
+      }
+      return false;
     },
 
     async logout(overrideTokens?: {

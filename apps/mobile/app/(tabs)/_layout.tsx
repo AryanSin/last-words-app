@@ -12,13 +12,17 @@ export default function TabLayout() {
   const { isWide } = useResponsive();
   const insets = useSafeAreaInsets();
 
-  // Reserve space above system gesture/navigation insets so icon + label never clip
-  const mobileBottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 22 : 14);
-  const mobileTabHeight = 58 + mobileBottomInset;
+  // Reserve 72px content height above system bottom inset:
+  // React Navigation's BottomTabBar renders a 28px icon + 10px item padding + label stack (~58px).
+  const mobileBottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 22 : 12);
+  const mobileTabHeight = 72 + mobileBottomInset;
 
   return (
     <Tabs
       screenOptions={{
+        sceneStyle: {
+          backgroundColor: colors.background,
+        },
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textSubtle,
         tabBarHideOnKeyboard: true,
@@ -46,24 +50,21 @@ export default function TabLayout() {
               borderTopWidth: StyleSheet.hairlineWidth,
               height: mobileTabHeight,
               paddingBottom: mobileBottomInset,
-              paddingTop: 8,
+              paddingTop: 6,
             },
         tabBarItemStyle: isWide
           ? {
               borderRadius: 999,
               marginHorizontal: 4,
             }
-          : {
-              justifyContent: "center",
-              paddingVertical: 2,
-            },
+          : undefined,
         tabBarLabelStyle: {
           fontFamily: Fonts?.sans,
-          fontSize: 11.5,
-          lineHeight: 15,
+          fontSize: 12,
+          lineHeight: 16,
           fontWeight: "600",
           letterSpacing: 0.2,
-          marginTop: 2,
+          marginTop: 1,
         },
         headerShown: false,
       }}

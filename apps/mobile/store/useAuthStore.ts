@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { create } from "zustand";
 import { api, setOnSessionExpired } from "../services/apiClient";
 import { biometricService } from "../services/biometricService";
@@ -40,6 +41,15 @@ export function isTokenExpired(token: string): boolean {
   const payload = decodeJwtPayload(token);
   if (!payload || !payload.exp) return true;
   return Date.now() >= payload.exp * 1000 - 5000;
+}
+
+export function isTokenExpiringSoon(
+  token: string,
+  withinSeconds: number = 7 * 24 * 60 * 60,
+): boolean {
+  const payload = decodeJwtPayload(token);
+  if (!payload || !payload.exp) return true;
+  return Date.now() >= payload.exp * 1000 - withinSeconds * 1000;
 }
 
 export interface AuthState {
@@ -89,14 +99,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const token = await tokenStorage.getAccessToken();
       if (!token) return;
 
+      // Slide session only when access token approaches expiry to avoid hammering single-use rotation
+      const refreshWindowSeconds =
+        Platform.OS === "web" ? 2 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
+      if (isTokenExpiringSoon(token, refreshWindowSeconds)) {
+        const refreshed = await get().trySilentTokenRefresh();
+        if (!refreshed && !(await tokenStorage.getAccessToken())) {
+          return;
+        }
+      }
+
       // Require explicit biometric pulse verification when biometrics are enabled
       const biometricsEnabled = await biometricService.isEnabled();
       if (biometricsEnabled) {
         return;
       }
-
-      // Keep token alive on mobile via background refresh
-      await get().trySilentTokenRefresh();
 
       const res = await api.auth.checkIn();
       if (res?.lastLoginAt) {

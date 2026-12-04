@@ -29,7 +29,7 @@ const PRESET_DAYS = [7, 30, 90, 180, 365];
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { colors, preference, setPreference, paperShadow } = useTheme();
+  const { colors, isDark, preference, setPreference, paperShadow } = useTheme();
   const { isWide } = useResponsive();
 
   const user = useAuthStore((s) => s.user);
@@ -321,7 +321,7 @@ export default function SettingsScreen() {
             {(
               [
                 { key: "light", label: "Warm Ivory", icon: "sunny-outline" },
-                { key: "dark", label: "Evening Study", icon: "moon-outline" },
+                { key: "dark", label: "Dark Study", icon: "moon-outline" },
                 { key: "system", label: "System", icon: "contrast-outline" },
               ] as { key: ThemePreference; label: string; icon: keyof typeof Ionicons.glyphMap }[]
             ).map((opt) => {
@@ -332,13 +332,15 @@ export default function SettingsScreen() {
                   style={[
                     styles.appearanceOption,
                     selected && {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.border,
+                      backgroundColor: colors.primary,
+                      borderColor: colors.primary,
                       borderWidth: 1,
                     },
                   ]}
-                  onPress={() => setPreference(opt.key)}
-                  activeOpacity={0.75}
+                  onPress={() => {
+                    setPreference(opt.key);
+                  }}
+                  activeOpacity={0.78}
                   accessible={true}
                   accessibilityRole="button"
                   accessibilityLabel={`Switch theme to ${opt.label}`}
@@ -347,14 +349,15 @@ export default function SettingsScreen() {
                   <Ionicons
                     name={opt.icon}
                     size={15}
-                    color={selected ? colors.primary : colors.textMuted}
+                    color={selected ? colors.onPrimary : colors.textMuted}
                   />
                   <Text
                     style={[
                       styles.appearanceOptionText,
-                      { color: selected ? colors.text : colors.textMuted },
+                      { color: selected ? colors.onPrimary : colors.textMuted },
                       selected && { fontWeight: "700" },
                     ]}
+                    numberOfLines={1}
                   >
                     {opt.label}
                   </Text>
@@ -362,6 +365,13 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+          <Text style={[styles.appearanceActiveNote, { color: colors.textSubtle }]}>
+            {preference === "system"
+              ? `Following device theme (currently ${isDark ? "Dark Study" : "Warm Ivory"})`
+              : preference === "dark"
+                ? "Active: Dark Study"
+                : "Active: Warm Ivory"}
+          </Text>
         </View>
 
         {/* Biometric Security Setting Card */}
@@ -763,8 +773,13 @@ const styles = StyleSheet.create({
   },
   appearanceOptionText: {
     fontFamily: Fonts?.sans,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "500",
+  },
+  appearanceActiveNote: {
+    fontFamily: Fonts?.sans,
+    fontSize: 12,
+    marginTop: 8,
   },
   userHeader: {
     flexDirection: "row",

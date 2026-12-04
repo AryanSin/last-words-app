@@ -22,7 +22,8 @@ import "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Colors, Fonts } from "../constants/theme";
 import { useColorScheme } from "../hooks/use-color-scheme";
-import { useThemeStore } from "../store/useThemeStore";
+import { ArchivalThemeProvider } from "../hooks/use-theme-color";
+import { applyResolvedSystemChrome, useThemeStore } from "../store/useThemeStore";
 import { useAuthStore } from "../store/useAuthStore";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -35,7 +36,12 @@ export default function RootLayout() {
   const scheme = useColorScheme();
   const colors = Colors[scheme];
   const isDark = scheme === "dark";
+  const preference = useThemeStore((s) => s.preference);
   const hydrateTheme = useThemeStore((s) => s.hydrateTheme);
+
+  useEffect(() => {
+    applyResolvedSystemChrome(scheme, preference);
+  }, [scheme, preference]);
 
   const [fontsLoaded] = useFonts({
     ...Ionicons.font,
@@ -56,7 +62,6 @@ export default function RootLayout() {
 
   const initAuth = useAuthStore((s) => s.initAuth);
   const performBackgroundCheckIn = useAuthStore((s) => s.performBackgroundCheckIn);
-  const trySilentTokenRefresh = useAuthStore((s) => s.trySilentTokenRefresh);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLoading = useAuthStore((s) => s.isLoading);
 
@@ -82,20 +87,19 @@ export default function RootLayout() {
     hydrateTheme();
     initAuth();
 
-    // Refresh last login and slide mobile refresh token when user returns to active app
+    // Refresh pulse and slide mobile refresh token only when authenticated and returning to active app
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
-      if (nextAppState === "active") {
+      if (nextAppState === "active" && useAuthStore.getState().isAuthenticated) {
         performBackgroundCheckIn();
-        trySilentTokenRefresh().catch(() => {});
       }
     };
 
     const subscription = AppState.addEventListener("change", handleAppStateChange);
 
     return () => {
-      subscription.remove();
+      subscription?.remove?.();
     };
-  }, [initAuth, hydrateTheme, performBackgroundCheckIn, trySilentTokenRefresh]);
+  }, [initAuth, hydrateTheme, performBackgroundCheckIn]);
 
   const baseNavTheme = isDark ? NavDarkTheme : NavLightTheme;
   const baseExpoTheme = isDark ? ExpoDarkTheme : ExpoLightTheme;
@@ -118,92 +122,94 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider style={{ flex: 1, backgroundColor: colors.background }}>
-      <QueryClientProvider client={queryClient}>
-        <NavThemeProvider value={archivalTheme}>
-          <ExpoThemeProvider value={archivalTheme}>
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: colors.background },
-              }}
-            >
-              <Stack.Screen
-                name="(tabs)"
-                options={{
+      <ArchivalThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <NavThemeProvider value={archivalTheme}>
+            <ExpoThemeProvider value={archivalTheme}>
+              <Stack
+                screenOptions={{
                   headerShown: false,
                   contentStyle: { backgroundColor: colors.background },
                 }}
-              />
-              <Stack.Screen
-                name="(auth)/login"
-                options={{
-                  headerShown: false,
-                  contentStyle: { backgroundColor: colors.background },
-                }}
-              />
-              <Stack.Screen
-                name="oauthredirect"
-                options={{
-                  headerShown: false,
-                  animation: "none",
-                  contentStyle: { backgroundColor: colors.background },
-                }}
-              />
-              <Stack.Screen
-                name="messages/create"
-                options={{
-                  presentation: "modal",
-                  headerShown: true,
-                  title: "Compose Letter",
-                  headerStyle: { backgroundColor: colors.background },
-                  headerTintColor: colors.text,
-                  headerTitleStyle: {
-                    fontFamily: Fonts?.serif,
-                    fontWeight: "600",
-                    fontSize: 18,
-                  },
-                  headerShadowVisible: false,
-                  contentStyle: { backgroundColor: colors.background },
-                }}
-              />
-              <Stack.Screen
-                name="messages/[id]"
-                options={{
-                  headerShown: true,
-                  title: "Sealed Letter",
-                  headerStyle: { backgroundColor: colors.background },
-                  headerTintColor: colors.text,
-                  headerTitleStyle: {
-                    fontFamily: Fonts?.serif,
-                    fontWeight: "600",
-                    fontSize: 18,
-                  },
-                  headerShadowVisible: false,
-                  contentStyle: { backgroundColor: colors.background },
-                }}
-              />
-              <Stack.Screen
-                name="messages/[id]/edit"
-                options={{
-                  presentation: "modal",
-                  headerShown: true,
-                  title: "Edit Letter",
-                  headerStyle: { backgroundColor: colors.background },
-                  headerTintColor: colors.text,
-                  headerTitleStyle: {
-                    fontFamily: Fonts?.serif,
-                    fontWeight: "600",
-                    fontSize: 18,
-                  },
-                  headerShadowVisible: false,
-                  contentStyle: { backgroundColor: colors.background },
-                }}
-              />
-            </Stack>
-            <StatusBar style={isDark ? "light" : "dark"} />
-          </ExpoThemeProvider>
-        </NavThemeProvider>
-      </QueryClientProvider>
+              >
+                <Stack.Screen
+                  name="(tabs)"
+                  options={{
+                    headerShown: false,
+                    contentStyle: { backgroundColor: colors.background },
+                  }}
+                />
+                <Stack.Screen
+                  name="(auth)/login"
+                  options={{
+                    headerShown: false,
+                    contentStyle: { backgroundColor: colors.background },
+                  }}
+                />
+                <Stack.Screen
+                  name="oauthredirect"
+                  options={{
+                    headerShown: false,
+                    animation: "none",
+                    contentStyle: { backgroundColor: colors.background },
+                  }}
+                />
+                <Stack.Screen
+                  name="messages/create"
+                  options={{
+                    presentation: "modal",
+                    headerShown: true,
+                    title: "Compose Letter",
+                    headerStyle: { backgroundColor: colors.background },
+                    headerTintColor: colors.text,
+                    headerTitleStyle: {
+                      fontFamily: Fonts?.serif,
+                      fontWeight: "600",
+                      fontSize: 18,
+                    },
+                    headerShadowVisible: false,
+                    contentStyle: { backgroundColor: colors.background },
+                  }}
+                />
+                <Stack.Screen
+                  name="messages/[id]"
+                  options={{
+                    headerShown: true,
+                    title: "Sealed Letter",
+                    headerStyle: { backgroundColor: colors.background },
+                    headerTintColor: colors.text,
+                    headerTitleStyle: {
+                      fontFamily: Fonts?.serif,
+                      fontWeight: "600",
+                      fontSize: 18,
+                    },
+                    headerShadowVisible: false,
+                    contentStyle: { backgroundColor: colors.background },
+                  }}
+                />
+                <Stack.Screen
+                  name="messages/[id]/edit"
+                  options={{
+                    presentation: "modal",
+                    headerShown: true,
+                    title: "Edit Letter",
+                    headerStyle: { backgroundColor: colors.background },
+                    headerTintColor: colors.text,
+                    headerTitleStyle: {
+                      fontFamily: Fonts?.serif,
+                      fontWeight: "600",
+                      fontSize: 18,
+                    },
+                    headerShadowVisible: false,
+                    contentStyle: { backgroundColor: colors.background },
+                  }}
+                />
+              </Stack>
+              <StatusBar style={isDark ? "light" : "dark"} />
+            </ExpoThemeProvider>
+          </NavThemeProvider>
+        </QueryClientProvider>
+      </ArchivalThemeProvider>
     </SafeAreaProvider>
   );
 }
