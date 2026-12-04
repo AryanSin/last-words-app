@@ -28,7 +28,7 @@ export const LifePulseButton: React.FC<LifePulseButtonProps> = ({
   isLoading = false,
   style,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [biometricInfo, setBiometricInfo] = useState<BiometricStatus | null>(null);
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
 
@@ -149,7 +149,16 @@ export const LifePulseButton: React.FC<LifePulseButtonProps> = ({
         </Text>
       </View>
 
-      <View style={[styles.actionIconWrap, { borderColor: "rgba(255,255,255,0.28)" }]}>
+      <View
+        style={[
+          styles.actionIconWrap,
+          {
+            borderColor: isDark
+              ? "rgba(17, 28, 22, 0.28)"
+              : "rgba(251, 248, 241, 0.35)",
+          },
+        ]}
+      >
         <Ionicons
           name={
             usesBiometricPrompt
