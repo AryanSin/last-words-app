@@ -13,6 +13,11 @@ dist/
 build/
 .expo/
 web-build/
+*.apk
+*.aab
+*.jks
+*.keystore
+!apps/mobile/android/app/debug.keystore
 
 # Logs & Diagnostics
 logs/
