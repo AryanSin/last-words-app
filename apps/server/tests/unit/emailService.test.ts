@@ -204,5 +204,32 @@ describe("emailService", () => {
       expect(setCredentialsSpy).toHaveBeenCalledWith({ refresh_token: "refresh-token-2" });
       expect(setCredentialsSpy).toHaveBeenCalledTimes(2);
     });
+
+    it("falls back to live SMTP when Gmail OAuth fails and SMTP credentials are configured", async () => {
+      process.env.GMAIL_CLIENT_ID = "client-id";
+      process.env.GMAIL_CLIENT_SECRET = "client-secret";
+      process.env.GMAIL_REFRESH_TOKEN = "expired-refresh-token";
+      process.env.SMTP_HOST = "smtp.gmail.com";
+      process.env.SMTP_PORT = "465";
+      process.env.SMTP_USER = "sender@gmail.com";
+      process.env.SMTP_PASS = "app-pass";
+
+      vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockRejectedValue(
+        new Error("invalid_grant"),
+      );
+      vi.spyOn(dns.promises, "lookup").mockResolvedValue({
+        address: "142.250.185.109",
+        family: 4,
+      } as any);
+      const sendMailMock = vi.fn().mockResolvedValue({ messageId: "smtp-fallback-id" });
+      vi.spyOn(nodemailer, "createTransport").mockReturnValue({
+        sendMail: sendMailMock,
+        verify: vi.fn(),
+      } as any);
+
+      const res = await sendEmail("rcpt@example.com", "Subject", "Body");
+      expect(res.messageId).toBe("smtp-fallback-id");
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

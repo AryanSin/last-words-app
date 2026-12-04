@@ -227,10 +227,13 @@ describe("Security Hardening Regression Suite", () => {
           },
         },
       ] as any);
+      const getJobSpy = vi.spyOn(messageDeliveryQueue, "getJob").mockResolvedValue(undefined);
       const addBulkSpy = vi.spyOn(messageDeliveryQueue, "addBulk").mockResolvedValue([] as any);
-      vi.spyOn(prisma.jobExecution, "create").mockResolvedValue({} as any);
+      const jobExecSpy = vi.spyOn(prisma.jobExecution, "create").mockResolvedValue({} as any);
 
       await runMessageTriggerService();
+
+      expect(getJobSpy).toHaveBeenCalledWith("msg-55");
 
       expect(findSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -244,6 +247,31 @@ describe("Security Hardening Regression Suite", () => {
           opts: expect.objectContaining({ jobId: "msg-55" }),
         }),
       ]);
+      expect(jobExecSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips JobExecution creation in runMessageTriggerService when 0 overdue messages are found", async () => {
+      vi.spyOn(redis, "set").mockResolvedValue("OK" as any);
+      vi.spyOn(redis, "eval").mockResolvedValue(1 as any);
+
+      vi.spyOn(prisma.message, "findMany").mockResolvedValue([
+        {
+          id: 56,
+          triggerAfterDays: 30,
+          user: {
+            id: 6,
+            lastLoginAt: new Date(Date.now() - 2 * 86400_000),
+            defaultTriggerAfterDays: 30,
+          },
+        },
+      ] as any);
+      const addBulkSpy = vi.spyOn(messageDeliveryQueue, "addBulk").mockResolvedValue([] as any);
+      const jobExecSpy = vi.spyOn(prisma.jobExecution, "create").mockResolvedValue({} as any);
+
+      await runMessageTriggerService();
+
+      expect(addBulkSpy).not.toHaveBeenCalled();
+      expect(jobExecSpy).not.toHaveBeenCalled();
     });
 
     it("skips queued delivery in processDeliveryJob when user is archived or checked in (TOCTOU)", async () => {

@@ -341,6 +341,30 @@ export const resetTransporter = () => {
   gmailOAuthCredsKey = null;
 };
 
+const ensureLiveSmtpTransport = async (): Promise<nodemailer.Transporter | null> => {
+  const smtpHost = normalizeEnvValue(process.env.SMTP_HOST);
+  const smtpUser = normalizeEnvValue(process.env.SMTP_USER);
+  const smtpPass = normalizeEnvValue(process.env.SMTP_PASS);
+
+  if (!smtpHost || !smtpUser || !smtpPass) {
+    return null;
+  }
+
+  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
+  const secure = process.env.SMTP_SECURE === "true" || port === 465;
+
+  transporter = await createSmtpTransport({
+    host: smtpHost,
+    port,
+    secure,
+    user: smtpUser,
+    pass: smtpPass,
+  });
+
+  logger.info(`Initialized live IPv4 SMTP transport (${smtpHost}:${port})`);
+  return transporter;
+};
+
 export const initializeEmailService = async (forceReload: boolean = false) => {
   if (forceReload) {
     gmailOAuthClient = null;
@@ -358,23 +382,7 @@ export const initializeEmailService = async (forceReload: boolean = false) => {
   }
 
   try {
-    const smtpHost = normalizeEnvValue(process.env.SMTP_HOST);
-    const smtpUser = normalizeEnvValue(process.env.SMTP_USER);
-    const smtpPass = normalizeEnvValue(process.env.SMTP_PASS);
-
-    if (smtpHost && smtpUser && smtpPass) {
-      const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
-      const secure = process.env.SMTP_SECURE === "true" || port === 465;
-
-      transporter = await createSmtpTransport({
-        host: smtpHost,
-        port,
-        secure,
-        user: smtpUser,
-        pass: smtpPass,
-      });
-
-      logger.info(`Initialized live IPv4 SMTP transport (${smtpHost}:${port})`);
+    if (await ensureLiveSmtpTransport()) {
       return;
     }
 
@@ -412,9 +420,18 @@ const sendPreparedEmail = async (
   const fromAddress = resolveFromAddress();
 
   if (getGmailApiCredentials()) {
-    const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.text, mail.html);
-    logger.info(`[EmailService] Message sent via Gmail API: ${result.messageId}`);
-    return result;
+    try {
+      const result = await sendViaGmailApi(fromAddress, to, mail.subject, mail.text, mail.html);
+      logger.info(`[EmailService] Message sent via Gmail API: ${result.messageId}`);
+      return result;
+    } catch (gmailErr) {
+      if (!(await ensureLiveSmtpTransport())) {
+        throw gmailErr;
+      }
+      logger.warn(
+        `[EmailService] Gmail API send failed (${gmailErr instanceof Error ? gmailErr.message : String(gmailErr)}); falling back to live SMTP transport.`,
+      );
+    }
   }
 
   if (!transporter) {

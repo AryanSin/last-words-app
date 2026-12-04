@@ -49,6 +49,7 @@ const runMessageTriggerService = async () => {
         return;
     }
     const startDate = new Date();
+    let shouldRecordExecution = false;
     let cronJobExecution = {
         startedAt: startDate,
         jobName: "messageTriggerService",
@@ -84,11 +85,27 @@ const runMessageTriggerService = async () => {
         const messagesToTrigger = messageList.filter((message) => (0, messageTriggerHelpers_1.shouldTriggerMessage)(message, message.user));
         (0, loggers_1.messageJobLogger)(`[TriggerService] Found ${messageList.length} pending candidate messages. Triggering ${messagesToTrigger.length} overdue messages.`);
         if (messagesToTrigger.length > 0) {
+            // Remove any leftover terminal jobs (completed/failed) with the same deterministic jobId
+            // so BullMQ does not silently skip re-enqueueing an eligible PENDING message.
+            for (const msg of messagesToTrigger) {
+                try {
+                    const existingJob = await messageDeliveryQueue_1.messageDeliveryQueue.getJob(`msg-${msg.id}`);
+                    if (existingJob) {
+                        const state = await existingJob.getState();
+                        if (state === "completed" || state === "failed") {
+                            await existingJob.remove();
+                        }
+                    }
+                }
+                catch (cleanupErr) {
+                    loggers_1.logger.warn(`[TriggerService] Failed checking existing queue job for message ${msg.id}:`, cleanupErr);
+                }
+            }
             const jobs = messagesToTrigger.map((msg) => ({
                 name: `send-message-${msg.id}`,
                 data: { messageId: msg.id },
                 opts: {
-                    // Deterministic jobId prevents duplicate queued jobs for the same message
+                    // Deterministic jobId prevents duplicate active/waiting jobs for the same message
                     jobId: `msg-${msg.id}`,
                     attempts: 3,
                     backoff: {
@@ -102,6 +119,7 @@ const runMessageTriggerService = async () => {
             await messageDeliveryQueue_1.messageDeliveryQueue.addBulk(jobs);
             (0, loggers_1.messageJobLogger)(`[TriggerService] Successfully enqueued ${jobs.length} delivery jobs to BullMQ.`);
         }
+        shouldRecordExecution = messagesToTrigger.length > 0;
         cronJobExecution = {
             ...cronJobExecution,
             successCount: messagesToTrigger.length,
@@ -112,6 +130,7 @@ const runMessageTriggerService = async () => {
     }
     catch (err) {
         loggers_1.logger.error("Message trigger service failed:", err);
+        shouldRecordExecution = true;
         cronJobExecution = {
             ...cronJobExecution,
             completedAt: new Date(),
@@ -121,8 +140,10 @@ const runMessageTriggerService = async () => {
     finally {
         await (0, redisLock_1.releaseLock)("run-message-trigger", lockToken);
     }
-    await prisma_1.default.jobExecution.create({
-        data: cronJobExecution,
-    });
+    if (shouldRecordExecution) {
+        await prisma_1.default.jobExecution.create({
+            data: cronJobExecution,
+        });
+    }
 };
 exports.runMessageTriggerService = runMessageTriggerService;

@@ -53,6 +53,7 @@ export const runMessageTriggerService = async () => {
   }
 
   const startDate = new Date();
+  let shouldRecordExecution = false;
   let cronJobExecution: Prisma.JobExecutionCreateInput = {
     startedAt: startDate,
     jobName: "messageTriggerService",
@@ -96,11 +97,30 @@ export const runMessageTriggerService = async () => {
     );
 
     if (messagesToTrigger.length > 0) {
+      // Remove any leftover terminal jobs (completed/failed) with the same deterministic jobId
+      // so BullMQ does not silently skip re-enqueueing an eligible PENDING message.
+      for (const msg of messagesToTrigger) {
+        try {
+          const existingJob = await messageDeliveryQueue.getJob(`msg-${msg.id}`);
+          if (existingJob) {
+            const state = await existingJob.getState();
+            if (state === "completed" || state === "failed") {
+              await existingJob.remove();
+            }
+          }
+        } catch (cleanupErr) {
+          logger.warn(
+            `[TriggerService] Failed checking existing queue job for message ${msg.id}:`,
+            cleanupErr,
+          );
+        }
+      }
+
       const jobs = messagesToTrigger.map((msg) => ({
         name: `send-message-${msg.id}`,
         data: { messageId: msg.id },
         opts: {
-          // Deterministic jobId prevents duplicate queued jobs for the same message
+          // Deterministic jobId prevents duplicate active/waiting jobs for the same message
           jobId: `msg-${msg.id}`,
           attempts: 3,
           backoff: {
@@ -118,6 +138,7 @@ export const runMessageTriggerService = async () => {
       );
     }
 
+    shouldRecordExecution = messagesToTrigger.length > 0;
     cronJobExecution = {
       ...cronJobExecution,
       successCount: messagesToTrigger.length,
@@ -127,6 +148,7 @@ export const runMessageTriggerService = async () => {
     };
   } catch (err: any) {
     logger.error("Message trigger service failed:", err);
+    shouldRecordExecution = true;
     cronJobExecution = {
       ...cronJobExecution,
       completedAt: new Date(),
@@ -136,7 +158,9 @@ export const runMessageTriggerService = async () => {
     await releaseLock("run-message-trigger", lockToken);
   }
 
-  await prisma.jobExecution.create({
-    data: cronJobExecution,
-  });
+  if (shouldRecordExecution) {
+    await prisma.jobExecution.create({
+      data: cronJobExecution,
+    });
+  }
 };
