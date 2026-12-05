@@ -330,6 +330,51 @@ describe("Security Hardening Regression Suite", () => {
       expect(sendSpy).not.toHaveBeenCalled();
     });
 
+    it("does not skip sendEmail for a PENDING EMAIL message even if a prior historical DeliveryEvent exists", async () => {
+      vi.spyOn(redis, "set").mockResolvedValue("OK" as any);
+      vi.spyOn(redis, "eval").mockResolvedValue(1 as any);
+      const sendSpy = vi
+        .spyOn(emailService, "sendEmail")
+        .mockResolvedValue({ messageId: "fresh-msg-id", previewUrl: false });
+      vi.spyOn(prisma.deliveryEvent, "createMany").mockResolvedValue({ count: 1 } as any);
+      vi.spyOn(prisma.systemMetric, "upsert").mockResolvedValue({} as any);
+      vi.spyOn(prisma.message, "update").mockResolvedValue({} as any);
+
+      vi.spyOn(prisma.message, "findUnique").mockResolvedValueOnce({
+        id: 12,
+        status: MessageStatus.PENDING,
+        deliveryChannel: DeliveryChannel.EMAIL,
+        recipientEmail: "recipient@example.com",
+        recipientName: "Dep",
+        triggerAfterDays: 1,
+        failedAttempts: 0,
+        content: encryptMessage("secret"),
+        title: encryptMessage("title"),
+        user: {
+          id: 3,
+          name: "Owner",
+          email: "owner@example.com",
+          phoneNumber: null,
+          archived: false,
+          lastLoginAt: new Date(Date.now() - 2 * 86400_000),
+          defaultTriggerAfterDays: 30,
+        },
+        deliveryEvents: [
+          { channel: DeliveryChannel.EMAIL, recipient: "recipient@example.com" },
+        ],
+      } as any);
+
+      const res = await processDeliveryJob({ id: "job-12", data: { messageId: 12 } } as any);
+      expect(res).toEqual(expect.objectContaining({ success: true, messageId: 12 }));
+      expect(sendSpy).toHaveBeenCalledWith(
+        "recipient@example.com",
+        "title",
+        "secret",
+        "Owner",
+        "Dep",
+      );
+    });
+
     it("refuses Ethereal test fallback in initializeEmailService when NODE_ENV=production", async () => {
       const originalEnv = { ...process.env };
       process.env.NODE_ENV = "production";

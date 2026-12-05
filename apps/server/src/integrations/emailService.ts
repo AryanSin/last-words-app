@@ -135,9 +135,7 @@ export const resolveFromAddress = (): string => {
     normalizeEnvValue(process.env.GMAIL_USER) || normalizeEnvValue(process.env.SMTP_USER);
 
   if (configuredFrom) {
-    const isPlaceholderDomain = /<\s*noreply@lastwords\.app\s*>|^noreply@lastwords\.app$/i.test(
-      configuredFrom,
-    );
+    const isPlaceholderDomain = /@lastwords\.app\b/i.test(configuredFrom);
     if (!isPlaceholderDomain || !realSenderEmail) {
       return configuredFrom;
     }
@@ -171,7 +169,7 @@ const sendViaGmailApi = async (
   const mimeComposer = nodemailer.createTransport({
     streamTransport: true,
     buffer: true,
-    newline: "unix",
+    newline: "windows",
   });
 
   const compiled = await mimeComposer.sendMail({

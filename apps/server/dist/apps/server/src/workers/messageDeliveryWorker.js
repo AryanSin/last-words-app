@@ -42,7 +42,7 @@ const processDeliveryJob = async (job) => {
                 },
                 deliveryEvents: {
                     where: { success: true },
-                    select: { channel: true },
+                    select: { channel: true, recipient: true },
                 },
             },
         });
@@ -87,10 +87,16 @@ const processDeliveryJob = async (job) => {
         const channel = message.deliveryChannel;
         const targetEmail = message.recipientEmail || message.user.email;
         const targetPhone = message.recipientPhone || message.user.phoneNumber;
-        const priorSuccessChannels = new Set((message.deliveryEvents || []).map((ev) => ev.channel));
+        // Only reuse prior channel success on multi-channel (BOTH) retries for the same recipient,
+        // so reset/re-tested single-channel messages or edited recipient addresses always dispatch.
+        const isMultiChannelRetry = channel === client_1.DeliveryChannel.BOTH && message.failedAttempts > 0;
         const events = [];
-        let emailSuccess = priorSuccessChannels.has(client_1.DeliveryChannel.EMAIL);
-        let whatsAppSuccess = priorSuccessChannels.has(client_1.DeliveryChannel.WHATSAPP);
+        let emailSuccess = isMultiChannelRetry &&
+            Boolean(targetEmail) &&
+            (message.deliveryEvents || []).some((ev) => ev.channel === client_1.DeliveryChannel.EMAIL && ev.recipient === targetEmail);
+        let whatsAppSuccess = isMultiChannelRetry &&
+            Boolean(targetPhone) &&
+            (message.deliveryEvents || []).some((ev) => ev.channel === client_1.DeliveryChannel.WHATSAPP && ev.recipient === targetPhone);
         const errors = [];
         if ((channel === client_1.DeliveryChannel.EMAIL || channel === client_1.DeliveryChannel.BOTH) &&
             !emailSuccess) {
@@ -217,7 +223,11 @@ const processDeliveryJob = async (job) => {
                     lastError: null,
                 },
             });
-            (0, loggers_1.messageJobLogger)(`[Worker] Successfully delivered message ${message.id}`);
+            const dispatchedChannels = events
+                .filter((ev) => ev.success)
+                .map((ev) => `${ev.channel}->${ev.recipient}`)
+                .join(", ");
+            (0, loggers_1.messageJobLogger)(`[Worker] Successfully delivered message ${message.id} (${dispatchedChannels || "reused prior partial delivery"})`);
             return { success: true, messageId: message.id, events };
         }
         else {
